@@ -1,0 +1,901 @@
+<?php
+/**
+ * Plugin Name: WKSS Japan Address Helper
+ * Description: WooCommerce向けの日本郵便番号住所補完。通常の住所補完では外部APIを使わず、ローカル郵便番号DBで補完します。
+ * Version: 1.1.3
+ * Author: WKSS
+ * Author URI: https://custombox.wakaiss.com/
+ * Text Domain: wkss-japan-address-helper
+ * Domain Path: /languages
+ * Requires at least: 6.0
+ * Requires PHP: 7.4
+ * WC requires at least: 7.0
+ * Requires Plugins: woocommerce
+ * License: GPL v2 or later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+final class WKSS_Japan_Address_Helper {
+	const VERSION = '1.1.3';
+	const OPTION_SETTINGS = 'wkjpah_settings';
+	const OPTION_DATA_INFO = 'wkjpah_data_info';
+	const NONCE_ACTION = 'wkjpah_nonce_action';
+	const AJAX_ACTION_LOOKUP = 'wkjpah_lookup_zipcode';
+	const JP_CSV_URL = 'https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html';
+	const JP_CSV_FALLBACK_URLS = array(
+		'https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip/utf_ken_all.zip',
+		'https://www.post.japanpost.jp/service/search/zipcode/download/zip/utf_ken_all.zip',
+		'https://www.post.japanpost.jp/service/search/zipcode/download/utf_ken_all.zip',
+		'https://www.post.japanpost.jp/zipcode/dl/utf/zip/utf_ken_all.zip',
+	);
+	const JP_CSV_DOWNLOAD_PAGES = array(
+		'https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html',
+		'https://www.post.japanpost.jp/service/search/zipcode/download/',
+		'https://www.post.japanpost.jp/service/search/zipcode/download/index.html',
+	);
+
+	private static $instance = null;
+
+	public static function instance() {
+		if ( null === self::$instance ) {
+			self::$instance = new self();
+		}
+		return self::$instance;
+	}
+
+	private function __construct() {
+		register_activation_hook( __FILE__, array( __CLASS__, 'activate' ) );
+
+		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend' ), 20 );
+		add_action( 'admin_menu', array( $this, 'admin_menu' ) );
+		add_action( 'admin_init', array( $this, 'handle_admin_actions' ) );
+		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin' ) );
+		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( $this, 'plugin_action_links' ) );
+
+		add_action( 'wp_ajax_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
+		add_action( 'wp_ajax_nopriv_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
+	}
+
+	public static function table_name() {
+		global $wpdb;
+		return $wpdb->prefix . 'wkjpah_zipcodes';
+	}
+
+	public static function default_settings() {
+		return array(
+			'enabled'         => 'yes',
+			'enable_checkout' => 'yes',
+			'enable_cart'     => 'yes',
+			'enable_account'  => 'yes',
+			'auto_fill_addr1' => 'yes',
+			'overwrite'       => 'empty_only',
+			'debug'           => 'no',
+		);
+	}
+
+	public static function get_settings() {
+		$saved = get_option( self::OPTION_SETTINGS, array() );
+		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::default_settings() );
+	}
+
+	public static function activate() {
+		self::create_table();
+		if ( false === get_option( self::OPTION_SETTINGS, false ) ) {
+			add_option( self::OPTION_SETTINGS, self::default_settings() );
+		}
+		if ( false === get_option( self::OPTION_DATA_INFO, false ) ) {
+			add_option( self::OPTION_DATA_INFO, array(
+				'updated_at' => '',
+				'source'     => '',
+				'rows'       => 0,
+			) );
+		}
+	}
+
+	private static function create_table() {
+		global $wpdb;
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		$table = self::table_name();
+		$charset_collate = $wpdb->get_charset_collate();
+
+		$sql = "CREATE TABLE {$table} (
+			id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			zip CHAR(7) NOT NULL,
+			pref VARCHAR(32) NOT NULL DEFAULT '',
+			city VARCHAR(128) NOT NULL DEFAULT '',
+			town VARCHAR(255) NOT NULL DEFAULT '',
+			pref_kana VARCHAR(64) NOT NULL DEFAULT '',
+			city_kana VARCHAR(255) NOT NULL DEFAULT '',
+			town_kana VARCHAR(255) NOT NULL DEFAULT '',
+			PRIMARY KEY  (id),
+			KEY zip (zip)
+		) {$charset_collate};";
+		dbDelta( $sql );
+	}
+
+	public function plugin_action_links( $links ) {
+		$settings_link = '<a href="' . esc_url( admin_url( 'admin.php?page=wkss-japan-address-helper' ) ) . '">設定</a>';
+		array_unshift( $links, $settings_link );
+		return $links;
+	}
+
+	public function admin_menu() {
+		add_submenu_page(
+			'woocommerce',
+			'WKSS Japan Address Helper',
+			'WKSS Japan Address Helper',
+			'manage_woocommerce',
+			'wkss-japan-address-helper',
+			array( $this, 'render_admin_page' )
+		);
+	}
+
+	public function enqueue_admin( $hook ) {
+		if ( false === strpos( (string) $hook, 'wkss-japan-address-helper' ) ) {
+			return;
+		}
+		wp_enqueue_style( 'wkjpah-admin', plugin_dir_url( __FILE__ ) . 'assets/css/admin.css', array(), self::VERSION );
+	}
+
+	public function enqueue_frontend() {
+		if ( is_admin() ) {
+			return;
+		}
+		$settings = self::get_settings();
+		if ( 'yes' !== $settings['enabled'] ) {
+			return;
+		}
+
+		$on_checkout = function_exists( 'is_checkout' ) && is_checkout();
+		$on_cart     = function_exists( 'is_cart' ) && is_cart();
+		$on_account  = function_exists( 'is_account_page' ) && is_account_page();
+
+		$allowed = ( $on_checkout && 'yes' === $settings['enable_checkout'] ) ||
+			( $on_cart && 'yes' === $settings['enable_cart'] ) ||
+			( $on_account && 'yes' === $settings['enable_account'] );
+
+		if ( ! $allowed ) {
+			return;
+		}
+
+		wp_enqueue_script(
+			'wkss-japan-address-helper',
+			plugin_dir_url( __FILE__ ) . 'assets/js/frontend.js',
+			array(),
+			self::VERSION,
+			true
+		);
+
+		wp_localize_script( 'wkss-japan-address-helper', 'WKJPAH', array(
+			'ajaxUrl'       => admin_url( 'admin-ajax.php' ),
+			'action'        => self::AJAX_ACTION_LOOKUP,
+			'nonce'         => wp_create_nonce( self::NONCE_ACTION ),
+			'autoFillAddr1' => $settings['auto_fill_addr1'],
+			'overwrite'     => $settings['overwrite'],
+			'debug'         => $settings['debug'],
+		) );
+	}
+
+	public function ajax_lookup() {
+		check_ajax_referer( self::NONCE_ACTION, 'nonce' );
+
+		$zip = isset( $_POST['zip'] ) ? preg_replace( '/[^0-9]/', '', sanitize_text_field( wp_unslash( $_POST['zip'] ) ) ) : '';
+		if ( 7 !== strlen( $zip ) ) {
+			wp_send_json_error( array( 'message' => '郵便番号は7桁で指定してください。' ), 400 );
+		}
+
+		global $wpdb;
+		$table = self::table_name();
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is generated internally from $wpdb->prefix and a fixed suffix.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT zip, pref, city, town FROM {$table} WHERE zip = %s ORDER BY id ASC LIMIT 10",
+				$zip
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		if ( empty( $rows ) ) {
+			wp_send_json_error( array( 'message' => '該当する住所が見つかりません。' ), 404 );
+		}
+
+		wp_send_json_success( array( 'zip' => $zip, 'addresses' => $rows ) );
+	}
+
+	public function handle_admin_actions() {
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+		if ( empty( $_POST['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'wkjpah_admin_action' ) ) {
+			return;
+		}
+		if ( empty( $_POST['wkjpah_action'] ) ) {
+			return;
+		}
+
+		$action = sanitize_text_field( wp_unslash( $_POST['wkjpah_action'] ) );
+
+		if ( 'save_settings' === $action ) {
+			$settings = array(
+				'enabled'         => ! empty( $_POST['enabled'] ) ? 'yes' : 'no',
+				'enable_checkout' => ! empty( $_POST['enable_checkout'] ) ? 'yes' : 'no',
+				'enable_cart'     => ! empty( $_POST['enable_cart'] ) ? 'yes' : 'no',
+				'enable_account'  => ! empty( $_POST['enable_account'] ) ? 'yes' : 'no',
+				'auto_fill_addr1' => ! empty( $_POST['auto_fill_addr1'] ) ? 'yes' : 'no',
+				'overwrite'       => isset( $_POST['overwrite'] ) && 'always' === $_POST['overwrite'] ? 'always' : 'empty_only',
+				'debug'           => ! empty( $_POST['debug'] ) ? 'yes' : 'no',
+			);
+			update_option( self::OPTION_SETTINGS, $settings );
+			$this->redirect_with_notice( 'settings_saved' );
+		}
+
+		if ( 'download_import' === $action ) {
+			$force = ! empty( $_POST['force_import'] );
+			$result = $this->download_and_import( $force );
+			if ( 'skipped' === $result ) {
+				$this->redirect_with_notice( 'import_skipped' );
+			}
+			$this->redirect_with_notice( $result ? 'import_success' : 'import_failed' );
+		}
+
+		if ( 'upload_import' === $action ) {
+			$result = $this->upload_and_import();
+			$this->redirect_with_notice( $result ? 'import_success' : 'import_failed' );
+		}
+
+		if ( 'clear_data' === $action ) {
+			$this->clear_data();
+			$this->redirect_with_notice( 'data_cleared' );
+		}
+	}
+
+	private function redirect_with_notice( $notice ) {
+		wp_safe_redirect( add_query_arg( array(
+			'page'                 => 'wkss-japan-address-helper',
+			'wkjpah_notice'        => sanitize_key( $notice ),
+			'wkjpah_notice_nonce'  => wp_create_nonce( 'wkjpah_notice' ),
+		), admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	private function download_and_import( $force = false ) {
+		self::create_table();
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+
+		$download = $this->download_postal_zip();
+		if ( is_wp_error( $download ) ) {
+			update_option( 'wkjpah_last_error', $download->get_error_message() );
+			return false;
+		}
+
+		$tmp = $download['file'];
+		$source_url = $download['url'];
+		$remote_modified = isset( $download['remote_modified'] ) ? (string) $download['remote_modified'] : '';
+		$source_hash = $this->calculate_file_hash( $tmp );
+
+		if ( ! $force && $this->is_current_postal_data( $source_url, $remote_modified, $source_hash ) ) {
+			wp_delete_file( $tmp );
+			update_option( 'wkjpah_last_error', '' );
+			return 'skipped';
+		}
+
+		if ( ! $this->looks_like_zip_file( $tmp ) ) {
+			$result = $this->import_csv( $tmp, '日本郵便 CSV / ' . ( $remote_modified ? $remote_modified : gmdate( 'Y-m-d H:i:s' ) . ' UTC' ) . ' / ' . esc_url_raw( $source_url ), $source_url, $remote_modified, $source_hash );
+			wp_delete_file( $tmp );
+			return $result;
+		}
+
+		$upload_dir = wp_upload_dir();
+		$work_dir = trailingslashit( $upload_dir['basedir'] ) . 'wkjpah-import-' . time();
+		wp_mkdir_p( $work_dir );
+
+		$unzipped = unzip_file( $tmp, $work_dir );
+		wp_delete_file( $tmp );
+		if ( is_wp_error( $unzipped ) ) {
+			update_option( 'wkjpah_last_error', $unzipped->get_error_message() );
+			return false;
+		}
+
+		$csv = $this->find_csv_file( $work_dir );
+		if ( ! $csv ) {
+			update_option( 'wkjpah_last_error', 'CSVファイルが見つかりませんでした。' );
+			return false;
+		}
+
+		$result = $this->import_csv( $csv, '日本郵便 CSV / ' . ( $remote_modified ? $remote_modified : gmdate( 'Y-m-d H:i:s' ) . ' UTC' ) . ' / ' . esc_url_raw( $source_url ), $source_url, $remote_modified, $source_hash );
+		$this->delete_dir( $work_dir );
+		return $result;
+	}
+
+
+	private function download_postal_zip() {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+
+		$urls = self::JP_CSV_FALLBACK_URLS;
+		$discovered = $this->discover_postal_zip_urls();
+		if ( ! empty( $discovered ) ) {
+			$urls = array_merge( $discovered, $urls );
+		}
+		$urls = array_values( array_unique( array_filter( array_map( 'esc_url_raw', $urls ) ) ) );
+
+		$errors = array();
+		foreach ( $urls as $url ) {
+			$tmp = $this->download_zip_to_temp_file( $url );
+			if ( is_wp_error( $tmp ) ) {
+				$errors[] = $url . ' => ' . $tmp->get_error_message();
+				continue;
+			}
+
+			$valid = $this->looks_like_zip_file( $tmp ) || $this->looks_like_csv_file( $tmp );
+			if ( ! $valid ) {
+				wp_delete_file( $tmp );
+				$errors[] = $url . ' => ZIPまたはCSV形式として確認できませんでした。';
+				continue;
+			}
+
+			return array(
+				'file'            => $tmp,
+				'url'             => $url,
+				'remote_modified' => $this->get_remote_last_modified( $url ),
+			);
+		}
+
+		return new WP_Error( 'wkjpah_download_failed', '日本郵便CSV ZIPを取得できませんでした。' . ( ! empty( $errors ) ? ' 試行結果: ' . implode( ' / ', $errors ) : '' ) );
+	}
+
+	private function get_remote_last_modified( $url ) {
+		$response = wp_remote_head(
+			$url,
+			array(
+				'timeout'     => 15,
+				'redirection' => 5,
+				'headers'     => array(
+					'User-Agent' => 'Mozilla/5.0 (WordPress; WKSS Japan Address Helper; ' . home_url( '/' ) . ')',
+					'Accept'     => 'application/zip,application/octet-stream,*/*;q=0.8',
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return '';
+		}
+
+		$last_modified = wp_remote_retrieve_header( $response, 'last-modified' );
+		return is_string( $last_modified ) ? sanitize_text_field( $last_modified ) : '';
+	}
+
+	private function is_current_postal_data( $source_url, $remote_modified, $source_hash = '' ) {
+		$info = get_option( self::OPTION_DATA_INFO, array() );
+		if ( ! is_array( $info ) || empty( $info['rows'] ) ) {
+			return false;
+		}
+
+		$stored_url = isset( $info['source_url'] ) ? (string) $info['source_url'] : '';
+		$stored_modified = isset( $info['remote_modified'] ) ? (string) $info['remote_modified'] : '';
+		$stored_hash = isset( $info['source_hash'] ) ? (string) $info['source_hash'] : '';
+
+		if ( '' !== $source_hash && '' !== $stored_hash ) {
+			return hash_equals( $stored_hash, $source_hash );
+		}
+
+		if ( '' !== $remote_modified && '' !== $stored_modified ) {
+			return ( $stored_url === $source_url && $stored_modified === $remote_modified );
+		}
+
+		if ( ! empty( $info['updated_at'] ) ) {
+			$updated = strtotime( get_gmt_from_date( $info['updated_at'] ) );
+			if ( $updated && ( time() - $updated ) < DAY_IN_SECONDS ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private function calculate_file_hash( $file_path ) {
+		if ( ! is_readable( $file_path ) ) {
+			return '';
+		}
+		$hash = hash_file( 'sha256', $file_path );
+		return is_string( $hash ) ? $hash : '';
+	}
+
+	private function download_zip_to_temp_file( $url ) {
+		$tmp = wp_tempnam( $url );
+		if ( ! $tmp ) {
+			return new WP_Error( 'wkjpah_temp_file_failed', '一時ファイルを作成できませんでした。' );
+		}
+
+		$response = wp_remote_get(
+			$url,
+			array(
+				'timeout'     => 60,
+				'redirection' => 5,
+				'stream'      => true,
+				'filename'    => $tmp,
+				'headers'     => array(
+					'User-Agent' => 'Mozilla/5.0 (WordPress; WKSS Japan Address Helper; ' . home_url( '/' ) . ')',
+					'Accept'     => 'application/zip,application/octet-stream,*/*;q=0.8',
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			wp_delete_file( $tmp );
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		if ( 200 !== (int) $code ) {
+			wp_delete_file( $tmp );
+			return new WP_Error( 'wkjpah_http_error', 'HTTP ' . (int) $code );
+		}
+
+		return $tmp;
+	}
+
+	private function discover_postal_zip_urls() {
+		$urls = array();
+
+		foreach ( self::JP_CSV_DOWNLOAD_PAGES as $page_url ) {
+			$response = wp_remote_get(
+				$page_url,
+				array(
+					'timeout'     => 20,
+					'redirection' => 5,
+					'headers'     => array(
+						'User-Agent' => 'Mozilla/5.0 (WordPress; WKSS Japan Address Helper; ' . home_url( '/' ) . ')',
+						'Accept'     => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+					),
+				)
+			);
+
+			if ( is_wp_error( $response ) ) {
+				continue;
+			}
+			$code = wp_remote_retrieve_response_code( $response );
+			if ( $code < 200 || $code >= 300 ) {
+				continue;
+			}
+			$body = wp_remote_retrieve_body( $response );
+			if ( '' === $body ) {
+				continue;
+			}
+
+			if ( preg_match_all( '/href=["\']([^"\']+\.(?:zip|csv)(?:\?[^"\']*)?)["\']/i', $body, $matches ) ) {
+				foreach ( $matches[1] as $href ) {
+					if ( false === stripos( $href, 'ken_all' ) && false === stripos( $href, 'utf_ken_all' ) && false === stripos( $href, 'KEN_ALL' ) ) {
+						continue;
+					}
+					$resolved = $this->resolve_url( html_entity_decode( $href, ENT_QUOTES, 'UTF-8' ), $page_url );
+					if ( $resolved ) {
+						$urls[] = $resolved;
+					}
+				}
+			}
+		}
+
+		return array_values( array_unique( array_map( 'esc_url_raw', $urls ) ) );
+	}
+
+	private function resolve_url( $href, $base_url ) {
+		$href = trim( (string) $href );
+		if ( '' === $href ) {
+			return '';
+		}
+		if ( wp_http_validate_url( $href ) ) {
+			return $href;
+		}
+		if ( 0 === strpos( $href, '//' ) ) {
+			return 'https:' . $href;
+		}
+
+		$parts = wp_parse_url( $base_url );
+		if ( empty( $parts['scheme'] ) || empty( $parts['host'] ) ) {
+			return '';
+		}
+		$root = $parts['scheme'] . '://' . $parts['host'];
+		$base_path = isset( $parts['path'] ) ? $parts['path'] : '/';
+
+		if ( 0 === strpos( $href, '/' ) ) {
+			return $root . $href;
+		}
+
+		$dir = trailingslashit( dirname( $base_path ) );
+		$path = $dir . $href;
+		$segments = array();
+		foreach ( explode( '/', $path ) as $segment ) {
+			if ( '' === $segment || '.' === $segment ) {
+				continue;
+			}
+			if ( '..' === $segment ) {
+				array_pop( $segments );
+				continue;
+			}
+			$segments[] = $segment;
+		}
+
+		return $root . '/' . implode( '/', $segments );
+	}
+
+	private function get_file_sample( $file_path, $length = 512 ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+
+		if ( ! $wp_filesystem || ! $wp_filesystem->exists( $file_path ) ) {
+			return '';
+		}
+
+		$contents = $wp_filesystem->get_contents( $file_path );
+		if ( ! is_string( $contents ) || '' === $contents ) {
+			return '';
+		}
+
+		return substr( $contents, 0, absint( $length ) );
+	}
+
+	private function looks_like_zip_file( $file_path ) {
+		$head = $this->get_file_sample( $file_path, 4 );
+		return in_array( $head, array( "PK\x03\x04", "PK\x05\x06", "PK\x07\x08" ), true );
+	}
+
+	private function looks_like_csv_file( $file_path ) {
+		$sample = $this->get_file_sample( $file_path, 512 );
+		if ( '' === $sample ) {
+			return false;
+		}
+		return ( false !== strpos( $sample, ',' ) && false === strpos( $sample, '<html' ) && false === strpos( $sample, '<!DOCTYPE' ) );
+	}
+	private function upload_and_import() {
+		if ( empty( $_POST['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'wkjpah_admin_action' ) ) {
+			update_option( 'wkjpah_last_error', 'セキュリティ確認に失敗しました。' );
+			return false;
+		}
+
+		if ( empty( $_FILES['zipcode_csv'] ) || ! is_array( $_FILES['zipcode_csv'] ) ) {
+			update_option( 'wkjpah_last_error', 'CSVファイルがアップロードされていません。' );
+			return false;
+		}
+
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		$zipcode_csv_file = array(
+			'name'     => isset( $_FILES['zipcode_csv']['name'] ) ? sanitize_file_name( wp_unslash( $_FILES['zipcode_csv']['name'] ) ) : '',
+			'type'     => isset( $_FILES['zipcode_csv']['type'] ) ? sanitize_mime_type( wp_unslash( $_FILES['zipcode_csv']['type'] ) ) : '',
+			'tmp_name' => isset( $_FILES['zipcode_csv']['tmp_name'] ) ? sanitize_text_field( wp_unslash( $_FILES['zipcode_csv']['tmp_name'] ) ) : '',
+			'error'    => isset( $_FILES['zipcode_csv']['error'] ) ? absint( $_FILES['zipcode_csv']['error'] ) : 0,
+			'size'     => isset( $_FILES['zipcode_csv']['size'] ) ? absint( $_FILES['zipcode_csv']['size'] ) : 0,
+		);
+		$uploaded = wp_handle_upload(
+			$zipcode_csv_file,
+			array(
+				'test_form' => false,
+				'mimes'     => array(
+					'csv' => 'text/csv',
+					'txt' => 'text/plain',
+				),
+			)
+		);
+
+		if ( isset( $uploaded['error'] ) ) {
+			update_option( 'wkjpah_last_error', 'アップロードエラー: ' . sanitize_text_field( $uploaded['error'] ) );
+			return false;
+		}
+
+		$file_path = isset( $uploaded['file'] ) ? sanitize_text_field( $uploaded['file'] ) : '';
+		$file_name = isset( $uploaded['url'] ) ? basename( sanitize_text_field( $uploaded['url'] ) ) : 'uploaded CSV';
+
+		if ( '' === $file_path ) {
+			update_option( 'wkjpah_last_error', 'アップロードファイルを確認できませんでした。' );
+			return false;
+		}
+
+		return $this->import_csv( $file_path, 'Manual upload: ' . sanitize_file_name( $file_name ) );
+	}
+
+	private function find_csv_file( $dir ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+
+		if ( ! $wp_filesystem || ! $wp_filesystem->is_dir( $dir ) ) {
+			return false;
+		}
+
+		$items = $wp_filesystem->dirlist( $dir, true, true );
+		return $this->find_csv_file_in_list( $dir, is_array( $items ) ? $items : array() );
+	}
+
+	private function find_csv_file_in_list( $base_dir, $items ) {
+		foreach ( $items as $name => $item ) {
+			$path = trailingslashit( $base_dir ) . $name;
+			if ( isset( $item['type'] ) && 'f' === $item['type'] && preg_match( '/\.csv$/i', $name ) ) {
+				return $path;
+			}
+			if ( isset( $item['type'] ) && 'd' === $item['type'] && ! empty( $item['files'] ) && is_array( $item['files'] ) ) {
+				$found = $this->find_csv_file_in_list( $path, $item['files'] );
+				if ( $found ) {
+					return $found;
+				}
+			}
+		}
+		return false;
+	}
+
+	private function import_csv( $csv_path, $source, $source_url = '', $remote_modified = '', $source_hash = '' ) {
+		global $wpdb;
+		self::create_table();
+		$table = self::table_name();
+
+		if ( ! is_readable( $csv_path ) ) {
+			update_option( 'wkjpah_last_error', 'CSVを開けませんでした。' );
+			return false;
+		}
+
+		try {
+			$csv_file = new SplFileObject( $csv_path, 'rb' );
+		} catch ( Exception $e ) {
+			update_option( 'wkjpah_last_error', 'CSVを開けませんでした。' );
+			return false;
+		}
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is generated internally from $wpdb->prefix and a fixed suffix.
+		$wpdb->query( "DELETE FROM {$table}" );
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$inserted = 0;
+		$batch = array();
+		$batch_size = 300;
+
+		while ( ! $csv_file->eof() ) {
+			$line = $csv_file->fgets();
+			if ( false === $line ) {
+				continue;
+			}
+			if ( '' === trim( $line ) ) {
+				continue;
+			}
+			$line = $this->normalize_csv_encoding( $line );
+			$row = str_getcsv( $line );
+			$parsed = $this->parse_zip_row( $row );
+			if ( ! $parsed ) {
+				continue;
+			}
+			$batch[] = $parsed;
+			if ( count( $batch ) >= $batch_size ) {
+				$inserted += $this->insert_batch( $batch );
+				$batch = array();
+			}
+		}
+
+		if ( ! empty( $batch ) ) {
+			$inserted += $this->insert_batch( $batch );
+		}
+
+		update_option( self::OPTION_DATA_INFO, array(
+			'updated_at'      => current_time( 'mysql' ),
+			'source'          => $source,
+			'source_url'      => esc_url_raw( $source_url ),
+			'remote_modified' => sanitize_text_field( $remote_modified ),
+			'source_hash'     => sanitize_text_field( $source_hash ),
+			'rows'            => $inserted,
+		) );
+		update_option( 'wkjpah_last_error', '' );
+
+		return $inserted > 0;
+	}
+
+
+	private function normalize_csv_encoding( $contents ) {
+		if ( function_exists( 'mb_check_encoding' ) && function_exists( 'mb_convert_encoding' ) ) {
+			if ( ! mb_check_encoding( $contents, 'UTF-8' ) ) {
+				$converted = mb_convert_encoding( $contents, 'UTF-8', 'SJIS-win,CP932,Shift_JIS,EUC-JP,UTF-8' );
+				if ( false !== $converted && '' !== $converted ) {
+					return $converted;
+				}
+			}
+		}
+		return $contents;
+	}
+
+	private function parse_zip_row( $row ) {
+		// 日本郵便 UTF-8 1レコード1行形式: pref_kana, city_kana, town_kana, pref, city, town, ... , zip
+		// 旧KEN_ALL形式: ... , zip(2), pref_kana(3), city_kana(4), town_kana(5), pref(6), city(7), town(8), ...
+		if ( count( $row ) >= 15 && preg_match( '/^\d{7}$/', isset( $row[2] ) ? $row[2] : '' ) ) {
+			return array(
+				'zip'       => $row[2],
+				'pref_kana' => $row[3],
+				'city_kana' => $row[4],
+				'town_kana' => $row[5],
+				'pref'      => $row[6],
+				'city'      => $row[7],
+				'town'      => $this->clean_town( $row[8] ),
+			);
+		}
+
+		$last = end( $row );
+		if ( count( $row ) >= 7 && preg_match( '/^\d{7}$/', (string) $last ) ) {
+			return array(
+				'zip'       => (string) $last,
+				'pref_kana' => isset( $row[0] ) ? $row[0] : '',
+				'city_kana' => isset( $row[1] ) ? $row[1] : '',
+				'town_kana' => isset( $row[2] ) ? $row[2] : '',
+				'pref'      => isset( $row[3] ) ? $row[3] : '',
+				'city'      => isset( $row[4] ) ? $row[4] : '',
+				'town'      => isset( $row[5] ) ? $this->clean_town( $row[5] ) : '',
+			);
+		}
+
+		return false;
+	}
+
+	private function clean_town( $town ) {
+		$town = (string) $town;
+		$remove = array( '以下に掲載がない場合', '（その他）' );
+		$town = str_replace( $remove, '', $town );
+		return trim( $town );
+	}
+
+	private function insert_batch( $rows ) {
+		global $wpdb;
+		$table = self::table_name();
+		$inserted = 0;
+
+		foreach ( $rows as $r ) {
+			$result = $wpdb->insert(
+				$table,
+				array(
+					'zip'       => isset( $r['zip'] ) ? sanitize_text_field( $r['zip'] ) : '',
+					'pref'      => isset( $r['pref'] ) ? sanitize_text_field( $r['pref'] ) : '',
+					'city'      => isset( $r['city'] ) ? sanitize_text_field( $r['city'] ) : '',
+					'town'      => isset( $r['town'] ) ? sanitize_text_field( $r['town'] ) : '',
+					'pref_kana' => isset( $r['pref_kana'] ) ? sanitize_text_field( $r['pref_kana'] ) : '',
+					'city_kana' => isset( $r['city_kana'] ) ? sanitize_text_field( $r['city_kana'] ) : '',
+					'town_kana' => isset( $r['town_kana'] ) ? sanitize_text_field( $r['town_kana'] ) : '',
+				),
+				array( '%s', '%s', '%s', '%s', '%s', '%s', '%s' )
+			);
+			if ( false !== $result ) {
+				$inserted++;
+			}
+		}
+
+		return $inserted;
+	}
+
+	private function clear_data() {
+		global $wpdb;
+		$table = self::table_name();
+		self::create_table();
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is generated internally from $wpdb->prefix and a fixed suffix.
+		$wpdb->query( "DELETE FROM {$table}" );
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		update_option( self::OPTION_DATA_INFO, array( 'updated_at' => '', 'source' => '', 'rows' => 0 ) );
+	}
+
+	private function delete_dir( $dir ) {
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+
+		if ( $wp_filesystem && $wp_filesystem->is_dir( $dir ) ) {
+			$wp_filesystem->delete( $dir, true );
+		}
+	}
+
+	private function format_source_for_display( $source ) {
+		$source = is_string( $source ) ? $source : '';
+		if ( '' === $source ) {
+			return esc_html__( '未取り込み', 'wkss-japan-address-helper' );
+		}
+
+		$parts = preg_split( '/\s\/\s/', $source, 3 );
+		if ( is_array( $parts ) && count( $parts ) >= 3 ) {
+			return esc_html( $parts[0] . ' / ' . $parts[1] ) . '<br><span class="wkjpah-source-url">' . esc_html( $parts[2] ) . '</span>';
+		}
+
+		return esc_html( $source );
+	}
+
+	public function render_admin_page() {
+		$settings = self::get_settings();
+		$info = get_option( self::OPTION_DATA_INFO, array() );
+		$info = wp_parse_args( is_array( $info ) ? $info : array(), array( 'updated_at' => '', 'source' => '', 'rows' => 0 ) );
+		$notice = '';
+		if ( ! empty( $_GET['wkjpah_notice'] ) && ! empty( $_GET['wkjpah_notice_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['wkjpah_notice_nonce'] ) ), 'wkjpah_notice' ) ) {
+			$notice = sanitize_key( wp_unslash( $_GET['wkjpah_notice'] ) );
+		}
+		$last_error = get_option( 'wkjpah_last_error', '' );
+		?>
+		<div class="wrap wkjpah-wrap">
+			<h1>WKSS Japan Address Helper v<?php echo esc_html( self::VERSION ); ?></h1>
+			<p class="wkjpah-lead">郵便番号から住所入力を補助します。<br>通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。<br>管理者が郵便番号DB更新を実行した場合のみ、日本郵便の公式データを取得します。</p>
+
+			<?php if ( $notice ) : ?>
+				<div class="notice <?php echo in_array( $notice, array( 'import_failed' ), true ) ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p>
+				<?php
+				$messages = array(
+					'settings_saved' => '設定を保存しました。',
+					'import_success'  => '郵便番号データを取り込みました。',
+					'import_skipped'  => '郵便番号データはすでに最新のため、再取り込みをスキップしました。',
+					'import_failed'   => '郵便番号データの取り込みに失敗しました。' . ( $last_error ? ' エラー: ' . $last_error : '' ),
+					'data_cleared'    => '郵便番号データを削除しました。',
+				);
+				echo esc_html( isset( $messages[ $notice ] ) ? $messages[ $notice ] : $notice );
+				?>
+				</p></div>
+			<?php endif; ?>
+
+			<div class="wkjpah-grid">
+				<div class="wkjpah-card">
+					<h2>設定</h2>
+					<form method="post">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="save_settings">
+						<label class="wkjpah-toggle"><input type="checkbox" name="enabled" <?php checked( $settings['enabled'], 'yes' ); ?>> <span>住所補完を有効にする</span></label>
+						<label class="wkjpah-toggle"><input type="checkbox" name="enable_checkout" <?php checked( $settings['enable_checkout'], 'yes' ); ?>> <span>チェックアウトで使用する</span></label>
+						<label class="wkjpah-toggle"><input type="checkbox" name="enable_cart" <?php checked( $settings['enable_cart'], 'yes' ); ?>> <span>カートで使用する</span></label>
+						<label class="wkjpah-toggle"><input type="checkbox" name="enable_account" <?php checked( $settings['enable_account'], 'yes' ); ?>> <span>マイアカウント住所編集で使用する</span></label>
+						<label class="wkjpah-toggle"><input type="checkbox" name="auto_fill_addr1" <?php checked( $settings['auto_fill_addr1'], 'yes' ); ?>> <span>町域まで住所1へ自動入力する</span></label>
+						<label class="wkjpah-field">上書きルール
+							<select name="overwrite">
+								<option value="empty_only" <?php selected( $settings['overwrite'], 'empty_only' ); ?>>空欄のみ補完する</option>
+								<option value="always" <?php selected( $settings['overwrite'], 'always' ); ?>>常に上書きする</option>
+							</select>
+						</label>
+						<label class="wkjpah-toggle"><input type="checkbox" name="debug" <?php checked( $settings['debug'], 'yes' ); ?>> <span>ブラウザコンソールに簡易ログを出す</span></label>
+						<p><button class="button button-primary">保存</button></p>
+					</form>
+				</div>
+
+				<div class="wkjpah-card">
+					<h2>郵便番号データ</h2>
+					<table class="widefat striped wkjpah-data-table">
+						<tbody>
+						<tr><th>登録件数</th><td><?php echo esc_html( number_format_i18n( intval( $info['rows'] ) ) ); ?> 件</td></tr>
+						<tr><th>更新日時</th><td><?php echo esc_html( $info['updated_at'] ? $info['updated_at'] : '未取り込み' ); ?></td></tr>
+						<tr><th>ソース</th><td><?php echo wp_kses_post( $this->format_source_for_display( $info['source'] ) ); ?></td></tr>
+						</tbody>
+					</table>
+					<form method="post" class="wkjpah-action-form wkjpah-download-form">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="download_import">
+						<button class="button button-primary">日本郵便CSVを確認して必要時のみ更新</button>
+						<button class="button" name="force_import" value="1">強制再取り込み</button>
+						<p class="description">通常の住所補完時は外部通信しません。このボタンを押した時だけ日本郵便のCSVを確認します。同じデータの場合は再取り込みをスキップします。</p>
+					</form>
+					<form method="post" enctype="multipart/form-data" class="wkjpah-action-form">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="upload_import">
+						<input type="file" name="zipcode_csv" accept=".csv">
+						<button class="button">CSVを手動取り込み</button>
+						<p class="description">サーバーから日本郵便へ接続できない場合用です。UTF-8形式CSVまたは旧KEN_ALL.CSVに対応します。</p>
+					</form>
+					<form method="post" class="wkjpah-action-form" onsubmit="return confirm('郵便番号データを削除します。よろしいですか？');">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="clear_data">
+						<button class="button button-link-delete">郵便番号データを削除</button>
+					</form>
+				</div>
+			</div>
+
+			<div class="wkjpah-card wkjpah-wide">
+				<h2>仕様メモ</h2>
+				<ul>
+					<li>外部AjaxZip3は使用しません。</li>
+					<li>郵便番号7桁入力後、都道府県・市区町村・住所1を補完します。</li>
+					<li>WooCommerce通常チェックアウト、Blocks Checkout/Cart、マイアカウント住所編集を想定しています。</li>
+					<li>郵便番号DBが未取り込みの場合、補完は実行されません。まず「日本郵便CSVを取得して更新」を実行してください。</li>
+				</ul>
+			</div>
+		</div>
+		<?php
+	}
+}
+
+WKSS_Japan_Address_Helper::instance();

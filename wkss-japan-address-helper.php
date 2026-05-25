@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: WKSS Japan Address Helper
- * Description: WooCommerce向けの日本郵便番号住所補完。通常の住所補完では外部APIを使わず、ローカル郵便番号DBで補完します。
- * Version: 1.1.3
+ * Description: 郵便番号から住所入力を補助します。通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。
+ * Version: 1.1.4
  * Author: WKSS
  * Author URI: https://custombox.wakaiss.com/
  * Text Domain: wkss-japan-address-helper
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class WKSS_Japan_Address_Helper {
-	const VERSION = '1.1.3';
+	const VERSION = '1.1.4';
 	const OPTION_SETTINGS = 'wkjpah_settings';
 	const OPTION_DATA_INFO = 'wkjpah_data_info';
 	const NONCE_ACTION = 'wkjpah_nonce_action';

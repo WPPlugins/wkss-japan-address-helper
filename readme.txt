@@ -4,78 +4,91 @@ Tags: woocommerce, japan, address, postcode, zipcode
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.1.3
+Stable tag: 1.1.4
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Japanese postal code address helper for WooCommerce.
+郵便番号から住所入力を補助します。
 
 == Description ==
 
-WKSS Japan Address Helper helps WooCommerce stores in Japan fill address fields from a Japanese postal code.
+郵便番号から住所入力を補助します。
 
-The plugin does not use AjaxZip3 or any external lookup service during customer address entry. Address lookup is performed against a local postal code database stored in WordPress.
+通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。
 
-== Features ==
+管理者が郵便番号DB更新を実行した場合のみ、日本郵便の公式データを取得します。
 
-* Supports WooCommerce checkout, cart, and account address forms.
-* Supports WooCommerce Blocks checkout and cart address field updates.
-* Imports Japan Post UTF-8 CSV and legacy KEN_ALL.CSV postal code data.
-* Performs address lookup from a local WordPress database.
-* Does not send customer address lookup data to an external service.
-* Adds a settings link to the plugin list.
-* Shows the plugin version on the settings screen.
+= 主な機能 =
 
-== External services ==
+* WooCommerce の購入手続き、カート、マイアカウントの住所フォームに対応します。
+* WooCommerce Blocks の購入手続き・カート住所フィールド更新に対応します。
+* 郵便番号から都道府県・市区町村・町域の入力を補助します。
+* 通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。
+* 管理者が実行した場合のみ、日本郵便の公式郵便番号データを取得します。
+* 郵便番号DBの更新は管理画面から実行できます。
 
-This plugin can download a postal code CSV file from Japan Post only when an administrator clicks the import button in the settings screen.
 
-What the service is used for:
 
-* Downloading official Japanese postal code CSV data.
+== 外部サービス ==
 
-What data is sent and when:
+このプラグインは、管理者が設定画面で郵便番号DB更新を実行した場合のみ、日本郵便の郵便番号CSVデータを取得します。
 
-* The server sends a request to Japan Post to download the ZIP file only when an administrator manually runs the postal database update.
-* No customer address, checkout data, or personal information is sent to Japan Post during address lookup.
+= 利用目的 =
 
-Service provider:
+* 日本郵便の公式郵便番号CSVデータを取得するため。
 
-* Japan Post
-* Service information: https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
-* Terms: https://www.post.japanpost.jp/
-* Privacy policy: https://www.post.japanpost.jp/privacy.html
+= 送信される情報とタイミング =
 
-The plugin does not contact Japan Post or any external service during customer checkout/address entry. Customer address lookup uses the local database stored in WordPress.
+* 管理者が郵便番号DB更新を手動実行した場合のみ、サーバーから日本郵便へZIPファイル取得リクエストを送信します。
+* 顧客の住所、購入手続き情報、個人情報は、日本郵便へ送信しません。
+* 通常の住所補完時には、日本郵便および外部サービスへ通信しません。
 
-== Requirements ==
+= サービス提供元 =
 
-* WordPress 6.0 or later
-* PHP 7.4 or later
+* 日本郵便
+* サービス情報: https://www.post.japanpost.jp/service/search/zipcode/download/utf-zip.html
+* 利用条件: https://www.post.japanpost.jp/
+* プライバシーポリシー: https://www.post.japanpost.jp/privacy.html
+
+通常の住所補完では、WordPress内に保存されたローカル郵便番号DBを検索します。
+
+== 動作要件 ==
+
+* WordPress 6.0 以上
+* PHP 7.4 以上
 * WooCommerce
 
 == Installation ==
 
-1. Upload the plugin files to the /wp-content/plugins/wkss-japan-address-helper/ directory, or install the ZIP file from the WordPress plugin screen.
-2. Activate the plugin through the Plugins screen in WordPress.
-3. Open WooCommerce > WKSS Japan Address Helper.
-4. Import the postal code CSV data before using address lookup.
+1. WordPress管理画面から「プラグイン」>「新規追加」を開きます。
+2. 「WKSS Japan Address Helper」を検索してインストールします。
+3. プラグインを有効化します。
+4. WooCommerce が有効化されていることを確認します。
+5. 必要に応じて、管理画面から郵便番号DBを更新してください。
 
 == Frequently Asked Questions ==
 
-= Does this plugin send customer address data to an external service? =
+= 通常の住所補完で外部APIを使いますか？ =
 
-No. Customer address lookup uses the local postal code database stored in WordPress.
+いいえ。通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。
 
-= Is WooCommerce required? =
+= 日本郵便のデータへアクセスするのはいつですか？ =
 
-Yes. This plugin is designed for WooCommerce address fields.
+管理者が郵便番号DB更新を実行した場合のみ、日本郵便の公式データを取得します。
 
-= Does this plugin download data from Japan Post? =
+= WooCommerce Blocks に対応していますか？ =
 
-Only when an administrator manually clicks the import button in the settings screen.
+はい。WooCommerce Blocks の購入手続き・カート住所フィールド更新に対応します。
+
+= WooCommerce は必須ですか？ =
+
+はい。このプラグインは WooCommerce 向けの住所補助プラグインです。
 
 == Changelog ==
+
+= 1.1.4 =
+* WordPress.org 表示用の説明文を日本語化しました。
+* 郵便番号DBと外部通信に関する説明を明確化しました。
 
 = 1.1.3 =
 * Reduced Plugin Check errors related to filesystem access, uploaded CSV handling, and prepared SQL checks.

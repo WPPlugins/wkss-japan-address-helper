@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: WKSS Japan Address Helper
- * Description: 郵便番号から住所入力を補助します。通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。
- * Version: 1.1.4
+ * Description: Helps WooCommerce stores in Japan fill address fields from Japanese postal codes. Uses a local postal code database for normal address lookup.
+ * Version: 1.1.8
  * Author: WKSS
  * Author URI: https://custombox.wakaiss.com/
  * Text Domain: wkss-japan-address-helper
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class WKSS_Japan_Address_Helper {
-	const VERSION = '1.1.4';
+	const VERSION = '1.1.8';
 	const OPTION_SETTINGS = 'wkjpah_settings';
 	const OPTION_DATA_INFO = 'wkjpah_data_info';
 	const NONCE_ACTION = 'wkjpah_nonce_action';
@@ -58,6 +58,8 @@ final class WKSS_Japan_Address_Helper {
 
 		add_action( 'wp_ajax_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
 		add_action( 'wp_ajax_nopriv_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
+
+		add_action( 'woocommerce_after_checkout_validation', array( $this, 'validate_checkout_address' ), 10, 2 );
 	}
 
 	public static function table_name() {
@@ -67,13 +69,20 @@ final class WKSS_Japan_Address_Helper {
 
 	public static function default_settings() {
 		return array(
-			'enabled'         => 'yes',
-			'enable_checkout' => 'yes',
-			'enable_cart'     => 'yes',
-			'enable_account'  => 'yes',
-			'auto_fill_addr1' => 'yes',
-			'overwrite'       => 'empty_only',
-			'debug'           => 'no',
+			'enabled'                         => 'yes',
+			'enable_checkout'                 => 'yes',
+			'enable_cart'                     => 'yes',
+			'enable_account'                  => 'yes',
+			'auto_fill_addr1'                 => 'yes',
+			'overwrite'                       => 'empty_only',
+			'address_check_mode'              => 'warning',
+			'address_check_target'            => 'both',
+			'address_check_min_length'        => 4,
+			'address_check_require_number'    => 'yes',
+			'address_check_postal_town'       => 'yes',
+			'address_check_warning_message'   => '番地以降が未入力の可能性があります。発送先住所に番地、建物名、部屋番号などがある場合は入力してください。',
+			'address_check_block_message'     => '番地以降が未入力の可能性があります。番地、建物名、部屋番号などをご確認ください。',
+			'debug'                           => 'no',
 		);
 	}
 
@@ -219,47 +228,86 @@ final class WKSS_Japan_Address_Helper {
 		}
 
 		$action = sanitize_text_field( wp_unslash( $_POST['wkjpah_action'] ) );
+		$active_tab = isset( $_POST['wkjpah_tab'] ) ? sanitize_key( wp_unslash( $_POST['wkjpah_tab'] ) ) : '';
 
 		if ( 'save_settings' === $action ) {
+			$address_check_mode = isset( $_POST['address_check_mode'] ) ? sanitize_key( wp_unslash( $_POST['address_check_mode'] ) ) : 'warning';
+			if ( ! in_array( $address_check_mode, array( 'off', 'warning', 'block' ), true ) ) {
+				$address_check_mode = 'warning';
+			}
+			$address_check_target = isset( $_POST['address_check_target'] ) ? sanitize_key( wp_unslash( $_POST['address_check_target'] ) ) : 'both';
+			if ( ! in_array( $address_check_target, array( 'billing', 'shipping', 'both' ), true ) ) {
+				$address_check_target = 'both';
+			}
+			$address_check_min_length = isset( $_POST['address_check_min_length'] ) ? absint( $_POST['address_check_min_length'] ) : 4;
+			if ( $address_check_min_length < 0 ) {
+				$address_check_min_length = 0;
+			}
+			if ( $address_check_min_length > 20 ) {
+				$address_check_min_length = 20;
+			}
+
+			$default_settings = self::default_settings();
+			$warning_message = isset( $_POST['address_check_warning_message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['address_check_warning_message'] ) ) : $default_settings['address_check_warning_message'];
+			$block_message = isset( $_POST['address_check_block_message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['address_check_block_message'] ) ) : $default_settings['address_check_block_message'];
+			if ( '' === trim( $warning_message ) ) {
+				$warning_message = $default_settings['address_check_warning_message'];
+			}
+			if ( '' === trim( $block_message ) ) {
+				$block_message = $default_settings['address_check_block_message'];
+			}
+
 			$settings = array(
-				'enabled'         => ! empty( $_POST['enabled'] ) ? 'yes' : 'no',
-				'enable_checkout' => ! empty( $_POST['enable_checkout'] ) ? 'yes' : 'no',
-				'enable_cart'     => ! empty( $_POST['enable_cart'] ) ? 'yes' : 'no',
-				'enable_account'  => ! empty( $_POST['enable_account'] ) ? 'yes' : 'no',
-				'auto_fill_addr1' => ! empty( $_POST['auto_fill_addr1'] ) ? 'yes' : 'no',
-				'overwrite'       => isset( $_POST['overwrite'] ) && 'always' === $_POST['overwrite'] ? 'always' : 'empty_only',
-				'debug'           => ! empty( $_POST['debug'] ) ? 'yes' : 'no',
+				'enabled'                         => ! empty( $_POST['enabled'] ) ? 'yes' : 'no',
+				'enable_checkout'                 => ! empty( $_POST['enable_checkout'] ) ? 'yes' : 'no',
+				'enable_cart'                     => ! empty( $_POST['enable_cart'] ) ? 'yes' : 'no',
+				'enable_account'                  => ! empty( $_POST['enable_account'] ) ? 'yes' : 'no',
+				'auto_fill_addr1'                 => ! empty( $_POST['auto_fill_addr1'] ) ? 'yes' : 'no',
+				'overwrite'                       => isset( $_POST['overwrite'] ) && 'always' === $_POST['overwrite'] ? 'always' : 'empty_only',
+				'address_check_mode'              => $address_check_mode,
+				'address_check_target'            => $address_check_target,
+				'address_check_min_length'        => $address_check_min_length,
+				'address_check_require_number'    => ! empty( $_POST['address_check_require_number'] ) ? 'yes' : 'no',
+				'address_check_postal_town'       => ! empty( $_POST['address_check_postal_town'] ) ? 'yes' : 'no',
+				'address_check_warning_message'   => $warning_message,
+				'address_check_block_message'     => $block_message,
+				'debug'                           => ! empty( $_POST['debug'] ) ? 'yes' : 'no',
 			);
 			update_option( self::OPTION_SETTINGS, $settings );
-			$this->redirect_with_notice( 'settings_saved' );
+			$this->redirect_with_notice( 'settings_saved', $active_tab );
 		}
 
 		if ( 'download_import' === $action ) {
 			$force = ! empty( $_POST['force_import'] );
 			$result = $this->download_and_import( $force );
 			if ( 'skipped' === $result ) {
-				$this->redirect_with_notice( 'import_skipped' );
+				$this->redirect_with_notice( 'import_skipped', 'data' );
 			}
-			$this->redirect_with_notice( $result ? 'import_success' : 'import_failed' );
+			$this->redirect_with_notice( $result ? 'import_success' : 'import_failed', 'data' );
 		}
 
 		if ( 'upload_import' === $action ) {
 			$result = $this->upload_and_import();
-			$this->redirect_with_notice( $result ? 'import_success' : 'import_failed' );
+			$this->redirect_with_notice( $result ? 'import_success' : 'import_failed', 'data' );
 		}
 
 		if ( 'clear_data' === $action ) {
 			$this->clear_data();
-			$this->redirect_with_notice( 'data_cleared' );
+			$this->redirect_with_notice( 'data_cleared', 'data' );
 		}
 	}
 
-	private function redirect_with_notice( $notice ) {
-		wp_safe_redirect( add_query_arg( array(
+	private function redirect_with_notice( $notice, $tab = '' ) {
+		$args = array(
 			'page'                 => 'wkss-japan-address-helper',
 			'wkjpah_notice'        => sanitize_key( $notice ),
 			'wkjpah_notice_nonce'  => wp_create_nonce( 'wkjpah_notice' ),
-		), admin_url( 'admin.php' ) ) );
+		);
+		$tab = sanitize_key( (string) $tab );
+		if ( in_array( $tab, array( 'basic', 'address-check', 'data', 'spec' ), true ) ) {
+			$args['wkjpah_tab'] = $tab;
+		}
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
 		exit;
 	}
 
@@ -802,6 +850,158 @@ final class WKSS_Japan_Address_Helper {
 		return esc_html( $source );
 	}
 
+	public function validate_checkout_address( $data, $errors ) {
+		$settings = self::get_settings();
+		if ( 'yes' !== $settings['enabled'] || 'yes' !== $settings['enable_checkout'] ) {
+			return;
+		}
+		$mode = isset( $settings['address_check_mode'] ) ? (string) $settings['address_check_mode'] : 'warning';
+		if ( 'off' === $mode ) {
+			return;
+		}
+
+		$data = is_array( $data ) ? $data : array();
+		$targets = $this->get_address_check_targets( $settings, $data );
+		if ( empty( $targets ) ) {
+			return;
+		}
+
+		$messages = array();
+		foreach ( $targets as $target ) {
+			$analysis = $this->analyze_checkout_address( $target, $data, $settings );
+			if ( empty( $analysis['problem'] ) ) {
+				continue;
+			}
+			$messages[] = $this->format_address_check_message( $target, $analysis, $settings, $mode );
+		}
+
+		$messages = array_values( array_unique( array_filter( $messages ) ) );
+		if ( empty( $messages ) ) {
+			return;
+		}
+
+		foreach ( $messages as $message ) {
+			if ( 'block' === $mode ) {
+				if ( is_object( $errors ) && method_exists( $errors, 'add' ) ) {
+					$errors->add( 'wkjpah_address_check', $message );
+				}
+			} elseif ( function_exists( 'wc_add_notice' ) ) {
+				wc_add_notice( $message, 'notice' );
+			}
+		}
+	}
+
+	private function get_address_check_targets( $settings, $data ) {
+		$target = isset( $settings['address_check_target'] ) ? (string) $settings['address_check_target'] : 'both';
+		$targets = array();
+		$ship_to_different = ! empty( $data['ship_to_different_address'] );
+
+		if ( 'billing' === $target || 'both' === $target ) {
+			$targets[] = 'billing';
+		}
+		if ( ( 'shipping' === $target || 'both' === $target ) && $ship_to_different ) {
+			$targets[] = 'shipping';
+		}
+		if ( 'shipping' === $target && ! $ship_to_different ) {
+			$targets[] = 'billing';
+		}
+
+		return array_values( array_unique( $targets ) );
+	}
+
+	private function analyze_checkout_address( $target, $data, $settings ) {
+		$prefix = 'shipping' === $target ? 'shipping' : 'billing';
+		$country = isset( $data[ $prefix . '_country' ] ) ? strtoupper( sanitize_text_field( (string) $data[ $prefix . '_country' ] ) ) : '';
+		if ( '' !== $country && 'JP' !== $country ) {
+			return array( 'problem' => false, 'reason' => '' );
+		}
+
+		$postcode = isset( $data[ $prefix . '_postcode' ] ) ? preg_replace( '/[^0-9]/', '', (string) $data[ $prefix . '_postcode' ] ) : '';
+		$address_1 = isset( $data[ $prefix . '_address_1' ] ) ? sanitize_text_field( wp_unslash( (string) $data[ $prefix . '_address_1' ] ) ) : '';
+		$city = isset( $data[ $prefix . '_city' ] ) ? sanitize_text_field( wp_unslash( (string) $data[ $prefix . '_city' ] ) ) : '';
+		$state = isset( $data[ $prefix . '_state' ] ) ? sanitize_text_field( wp_unslash( (string) $data[ $prefix . '_state' ] ) ) : '';
+
+		$address_normalized = $this->normalize_japanese_address_text( $address_1 );
+		if ( '' === $address_normalized ) {
+			return array( 'problem' => true, 'reason' => 'empty_address_1' );
+		}
+
+		$min_length = isset( $settings['address_check_min_length'] ) ? absint( $settings['address_check_min_length'] ) : 4;
+		if ( $min_length > 0 && function_exists( 'mb_strlen' ) && mb_strlen( $address_normalized, 'UTF-8' ) < $min_length ) {
+			return array( 'problem' => true, 'reason' => 'too_short' );
+		}
+		if ( $min_length > 0 && ! function_exists( 'mb_strlen' ) && strlen( $address_normalized ) < $min_length ) {
+			return array( 'problem' => true, 'reason' => 'too_short' );
+		}
+
+		if ( 'yes' === ( isset( $settings['address_check_postal_town'] ) ? $settings['address_check_postal_town'] : 'yes' ) ) {
+			$town = $this->get_town_by_postcode( $postcode );
+			if ( '' !== $town && $this->normalize_japanese_address_text( $town ) === $address_normalized ) {
+				return array( 'problem' => true, 'reason' => 'same_as_postal_town' );
+			}
+		}
+
+		if ( 'yes' === ( isset( $settings['address_check_require_number'] ) ? $settings['address_check_require_number'] : 'yes' ) ) {
+			if ( ! $this->address_has_house_number_like_text( $address_normalized ) ) {
+				return array( 'problem' => true, 'reason' => 'no_house_number_like_text' );
+			}
+		}
+
+		return array( 'problem' => false, 'reason' => '', 'state' => $state, 'city' => $city );
+	}
+
+	private function format_address_check_message( $target, $analysis, $settings, $mode ) {
+		$label = 'shipping' === $target ? '配送先住所' : '請求先住所';
+		$default_settings = self::default_settings();
+		$message = 'block' === $mode ? ( isset( $settings['address_check_block_message'] ) ? $settings['address_check_block_message'] : $default_settings['address_check_block_message'] ) : ( isset( $settings['address_check_warning_message'] ) ? $settings['address_check_warning_message'] : $default_settings['address_check_warning_message'] );
+		$message = trim( (string) $message );
+		if ( '' === $message ) {
+			$message = 'block' === $mode ? $default_settings['address_check_block_message'] : $default_settings['address_check_warning_message'];
+		}
+		return $label . '：' . $message;
+	}
+
+	private function normalize_japanese_address_text( $text ) {
+		$text = (string) $text;
+		if ( function_exists( 'mb_convert_kana' ) ) {
+			$text = mb_convert_kana( $text, 'asKV', 'UTF-8' );
+		}
+		$text = str_replace( array( '－', 'ー', '―', '‐' ), '-', $text );
+		$text = preg_replace( '/\s+/u', '', $text );
+		return trim( (string) $text );
+	}
+
+	private function address_has_house_number_like_text( $address ) {
+		$address = $this->normalize_japanese_address_text( $address );
+		if ( preg_match( '/[0-9０-９]/u', $address ) ) {
+			return true;
+		}
+		if ( preg_match( '/(丁目|番地|番|号|-)/u', $address ) ) {
+			return true;
+		}
+		return false;
+	}
+
+	private function get_town_by_postcode( $postcode ) {
+		$postcode = preg_replace( '/[^0-9]/', '', (string) $postcode );
+		if ( 7 !== strlen( $postcode ) ) {
+			return '';
+		}
+
+		global $wpdb;
+		$table = self::table_name();
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is generated internally from $wpdb->prefix and a fixed suffix.
+		$town = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT town FROM {$table} WHERE zip = %s ORDER BY id ASC LIMIT 1",
+				$postcode
+			)
+		);
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		return is_string( $town ) ? sanitize_text_field( $town ) : '';
+	}
+
 	public function render_admin_page() {
 		$settings = self::get_settings();
 		$info = get_option( self::OPTION_DATA_INFO, array() );
@@ -811,10 +1011,22 @@ final class WKSS_Japan_Address_Helper {
 			$notice = sanitize_key( wp_unslash( $_GET['wkjpah_notice'] ) );
 		}
 		$last_error = get_option( 'wkjpah_last_error', '' );
+		$active_tab = ! empty( $_GET['wkjpah_tab'] ) ? sanitize_key( wp_unslash( $_GET['wkjpah_tab'] ) ) : 'basic';
+		$tabs = array(
+			'basic'         => '基本設定',
+			'address-check' => '住所不備チェック',
+			'data'          => '郵便番号データ',
+			'spec'          => '仕様メモ',
+		);
+		if ( ! isset( $tabs[ $active_tab ] ) ) {
+			$active_tab = 'basic';
+		}
 		?>
 		<div class="wrap wkjpah-wrap">
-			<h1>WKSS Japan Address Helper v<?php echo esc_html( self::VERSION ); ?></h1>
-			<p class="wkjpah-lead">郵便番号から住所入力を補助します。<br>通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。<br>管理者が郵便番号DB更新を実行した場合のみ、日本郵便の公式データを取得します。</p>
+			<div class="wkjpah-header-card">
+				<h1>WKSS Japan Address Helper v<?php echo esc_html( self::VERSION ); ?></h1>
+				<p class="wkjpah-lead">郵便番号から住所入力を補助します。<br>通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。<br>管理者が郵便番号DB更新を実行した場合のみ、日本郵便の公式データを取得します。</p>
+			</div>
 
 			<?php if ( $notice ) : ?>
 				<div class="notice <?php echo in_array( $notice, array( 'import_failed' ), true ) ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p>
@@ -831,12 +1043,28 @@ final class WKSS_Japan_Address_Helper {
 				</p></div>
 			<?php endif; ?>
 
-			<div class="wkjpah-grid">
-				<div class="wkjpah-card">
-					<h2>設定</h2>
+			<nav class="wkjpah-tabs" aria-label="WKSS Japan Address Helper settings tabs">
+				<?php foreach ( $tabs as $tab_key => $tab_label ) : ?>
+					<a class="wkjpah-tab <?php echo $active_tab === $tab_key ? 'is-active' : ''; ?>" href="<?php echo esc_url( add_query_arg( array( 'page' => 'wkss-japan-address-helper', 'wkjpah_tab' => $tab_key ), admin_url( 'admin.php' ) ) ); ?>"><?php echo esc_html( $tab_label ); ?></a>
+				<?php endforeach; ?>
+			</nav>
+
+			<?php if ( 'basic' === $active_tab ) : ?>
+				<div class="wkjpah-card wkjpah-wide">
+					<h2>基本設定</h2>
+					<p class="description">住所補完をどの画面で利用するかを設定します。<br>通常の住所補完では外部通信を行いません。</p>
 					<form method="post">
 						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
 						<input type="hidden" name="wkjpah_action" value="save_settings">
+						<input type="hidden" name="wkjpah_tab" value="basic">
+						<?php if ( 'yes' === $settings['address_check_require_number'] ) : ?><input type="hidden" name="address_check_require_number" value="1"><?php endif; ?>
+						<?php if ( 'yes' === $settings['address_check_postal_town'] ) : ?><input type="hidden" name="address_check_postal_town" value="1"><?php endif; ?>
+						<input type="hidden" name="address_check_mode" value="<?php echo esc_attr( $settings['address_check_mode'] ); ?>">
+						<input type="hidden" name="address_check_target" value="<?php echo esc_attr( $settings['address_check_target'] ); ?>">
+						<input type="hidden" name="address_check_min_length" value="<?php echo esc_attr( absint( $settings['address_check_min_length'] ) ); ?>">
+						<input type="hidden" name="address_check_warning_message" value="<?php echo esc_attr( $settings['address_check_warning_message'] ); ?>">
+						<input type="hidden" name="address_check_block_message" value="<?php echo esc_attr( $settings['address_check_block_message'] ); ?>">
+
 						<label class="wkjpah-toggle"><input type="checkbox" name="enabled" <?php checked( $settings['enabled'], 'yes' ); ?>> <span>住所補完を有効にする</span></label>
 						<label class="wkjpah-toggle"><input type="checkbox" name="enable_checkout" <?php checked( $settings['enable_checkout'], 'yes' ); ?>> <span>チェックアウトで使用する</span></label>
 						<label class="wkjpah-toggle"><input type="checkbox" name="enable_cart" <?php checked( $settings['enable_cart'], 'yes' ); ?>> <span>カートで使用する</span></label>
@@ -849,12 +1077,62 @@ final class WKSS_Japan_Address_Helper {
 							</select>
 						</label>
 						<label class="wkjpah-toggle"><input type="checkbox" name="debug" <?php checked( $settings['debug'], 'yes' ); ?>> <span>ブラウザコンソールに簡易ログを出す</span></label>
-						<p><button class="button button-primary">保存</button></p>
+						<p><button class="button button-primary">基本設定を保存</button></p>
 					</form>
 				</div>
+			<?php endif; ?>
 
-				<div class="wkjpah-card">
+			<?php if ( 'address-check' === $active_tab ) : ?>
+				<div class="wkjpah-card wkjpah-wide">
+					<h2>住所不備チェック</h2>
+					<p class="description">チェックアウト時に、番地以降が未入力の可能性がある住所を警告または停止します。<br>日本住所には例外があるため、最初は警告モードでの検証をおすすめします。<br>住所を勝手に補正・保存する機能ではありません。</p>
+					<form method="post">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="save_settings">
+						<input type="hidden" name="wkjpah_tab" value="address-check">
+						<?php if ( 'yes' === $settings['enabled'] ) : ?><input type="hidden" name="enabled" value="1"><?php endif; ?>
+						<?php if ( 'yes' === $settings['enable_checkout'] ) : ?><input type="hidden" name="enable_checkout" value="1"><?php endif; ?>
+						<?php if ( 'yes' === $settings['enable_cart'] ) : ?><input type="hidden" name="enable_cart" value="1"><?php endif; ?>
+						<?php if ( 'yes' === $settings['enable_account'] ) : ?><input type="hidden" name="enable_account" value="1"><?php endif; ?>
+						<?php if ( 'yes' === $settings['auto_fill_addr1'] ) : ?><input type="hidden" name="auto_fill_addr1" value="1"><?php endif; ?>
+						<?php if ( 'yes' === $settings['debug'] ) : ?><input type="hidden" name="debug" value="1"><?php endif; ?>
+						<input type="hidden" name="overwrite" value="<?php echo esc_attr( $settings['overwrite'] ); ?>">
+
+						<label class="wkjpah-field">チェックモード
+							<select name="address_check_mode">
+								<option value="off" <?php selected( $settings['address_check_mode'], 'off' ); ?>>OFF</option>
+								<option value="warning" <?php selected( $settings['address_check_mode'], 'warning' ); ?>>警告モード（注文は続行可能）</option>
+								<option value="block" <?php selected( $settings['address_check_mode'], 'block' ); ?>>停止モード（注文を止める）</option>
+							</select>
+						</label>
+						<label class="wkjpah-field">チェック対象
+							<select name="address_check_target">
+								<option value="both" <?php selected( $settings['address_check_target'], 'both' ); ?>>請求先と配送先</option>
+								<option value="shipping" <?php selected( $settings['address_check_target'], 'shipping' ); ?>>配送先のみ</option>
+								<option value="billing" <?php selected( $settings['address_check_target'], 'billing' ); ?>>請求先のみ</option>
+							</select>
+						</label>
+						<label class="wkjpah-field">住所1の最小文字数
+							<input type="number" min="0" max="20" name="address_check_min_length" value="<?php echo esc_attr( absint( $settings['address_check_min_length'] ) ); ?>">
+							<span class="description">0の場合は文字数で判定しません。</span>
+						</label>
+						<label class="wkjpah-toggle"><input type="checkbox" name="address_check_require_number" <?php checked( $settings['address_check_require_number'], 'yes' ); ?>> <span>数字・丁目・番地・番・号・ハイフンなどの番地らしき表記を確認する</span></label>
+						<label class="wkjpah-toggle"><input type="checkbox" name="address_check_postal_town" <?php checked( $settings['address_check_postal_town'], 'yes' ); ?>> <span>郵便番号DBの町域名と住所1が一致する場合に警告する</span></label>
+						<label class="wkjpah-field">警告メッセージ
+							<textarea name="address_check_warning_message" rows="3"><?php echo esc_textarea( $settings['address_check_warning_message'] ); ?></textarea>
+						</label>
+						<label class="wkjpah-field">停止メッセージ
+							<textarea name="address_check_block_message" rows="3"><?php echo esc_textarea( $settings['address_check_block_message'] ); ?></textarea>
+						</label>
+						<p><button class="button button-primary">住所不備チェック設定を保存</button></p>
+					</form>
+				</div>
+			<?php endif; ?>
+
+			<?php if ( 'data' === $active_tab ) : ?>
+				<div class="wkjpah-card wkjpah-wide">
 					<h2>郵便番号データ</h2>
+					<p class="description">通常の住所補完時は外部通信しません。<br>管理者が更新を実行した場合だけ、日本郵便のCSVを確認します。</p>
 					<table class="widefat striped wkjpah-data-table">
 						<tbody>
 						<tr><th>登録件数</th><td><?php echo esc_html( number_format_i18n( intval( $info['rows'] ) ) ); ?> 件</td></tr>
@@ -865,13 +1143,15 @@ final class WKSS_Japan_Address_Helper {
 					<form method="post" class="wkjpah-action-form wkjpah-download-form">
 						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
 						<input type="hidden" name="wkjpah_action" value="download_import">
+						<input type="hidden" name="wkjpah_tab" value="data">
 						<button class="button button-primary">日本郵便CSVを確認して必要時のみ更新</button>
 						<button class="button" name="force_import" value="1">強制再取り込み</button>
-						<p class="description">通常の住所補完時は外部通信しません。このボタンを押した時だけ日本郵便のCSVを確認します。同じデータの場合は再取り込みをスキップします。</p>
+						<p class="description">同じデータの場合は再取り込みをスキップします。</p>
 					</form>
 					<form method="post" enctype="multipart/form-data" class="wkjpah-action-form">
 						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
 						<input type="hidden" name="wkjpah_action" value="upload_import">
+						<input type="hidden" name="wkjpah_tab" value="data">
 						<input type="file" name="zipcode_csv" accept=".csv">
 						<button class="button">CSVを手動取り込み</button>
 						<p class="description">サーバーから日本郵便へ接続できない場合用です。UTF-8形式CSVまたは旧KEN_ALL.CSVに対応します。</p>
@@ -879,23 +1159,28 @@ final class WKSS_Japan_Address_Helper {
 					<form method="post" class="wkjpah-action-form" onsubmit="return confirm('郵便番号データを削除します。よろしいですか？');">
 						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
 						<input type="hidden" name="wkjpah_action" value="clear_data">
+						<input type="hidden" name="wkjpah_tab" value="data">
 						<button class="button button-link-delete">郵便番号データを削除</button>
 					</form>
 				</div>
-			</div>
+			<?php endif; ?>
 
-			<div class="wkjpah-card wkjpah-wide">
-				<h2>仕様メモ</h2>
-				<ul>
-					<li>外部AjaxZip3は使用しません。</li>
-					<li>郵便番号7桁入力後、都道府県・市区町村・住所1を補完します。</li>
-					<li>WooCommerce通常チェックアウト、Blocks Checkout/Cart、マイアカウント住所編集を想定しています。</li>
-					<li>郵便番号DBが未取り込みの場合、補完は実行されません。まず「日本郵便CSVを取得して更新」を実行してください。</li>
-				</ul>
-			</div>
+			<?php if ( 'spec' === $active_tab ) : ?>
+				<div class="wkjpah-card wkjpah-wide">
+					<h2>仕様メモ</h2>
+					<ul>
+						<li>外部AjaxZip3は使用しません。</li>
+						<li>郵便番号7桁入力後、都道府県・市区町村・住所1を補完します。</li>
+						<li>WooCommerce通常チェックアウト、Blocks Checkout/Cart、マイアカウント住所編集を想定しています。</li>
+						<li>郵便番号DBが未取り込みの場合、補完は実行されません。まず「郵便番号データ」タブで更新してください。</li>
+						<li>住所不備チェックは完全な住所判定ではありません。発送できない住所を減らすための補助機能です。</li>
+					</ul>
+				</div>
+			<?php endif; ?>
 		</div>
 		<?php
 	}
+
 }
 
 WKSS_Japan_Address_Helper::instance();

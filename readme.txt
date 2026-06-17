@@ -2,9 +2,9 @@
 Contributors: wkss
 Tags: woocommerce, japan, address, postcode, zipcode
 Requires at least: 6.0
-Tested up to: 6.9
+Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.1.4
+Stable tag: 1.1.8
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,10 +24,17 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 * WooCommerce Blocks の購入手続き・カート住所フィールド更新に対応します。
 * 郵便番号から都道府県・市区町村・町域の入力を補助します。
 * 通常の住所補完では外部APIを使わず、サイト内の郵便番号DBを検索します。
-* 管理者が実行した場合のみ、日本郵便の公式郵便番号データを取得します。
-* 郵便番号DBの更新は管理画面から実行できます。
-
-
+* 顧客の住所補完時に、日本郵便や外部APIへ住所情報を送信しません。
+* 管理者が手動で郵便番号DB更新を実行した場合のみ、日本郵便の公式郵便番号CSVデータを取得します。
+* 管理画面を「基本設定」「住所不備チェック」「郵便番号データ」「仕様メモ」のタブ構成に整理しています。
+* 住所不備チェックに対応します。
+* 番地らしき表記が不足している住所を検出できます。
+* 郵便番号DBの町域名だけで住所入力が止まっている可能性を検出できます。
+* 住所不備チェックは、OFF / 警告モード / 停止モードを選択できます。
+* チェック対象は、請求先住所 / 配送先住所 / 両方から選択できます。
+* 警告文・停止文は管理画面から編集できます。
+* プラグイン一覧に設定リンクを表示します。
+* 設定画面にプラグインバージョンを表示します。
 
 == 外部サービス ==
 
@@ -65,6 +72,7 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 3. プラグインを有効化します。
 4. WooCommerce が有効化されていることを確認します。
 5. 必要に応じて、管理画面から郵便番号DBを更新してください。
+6. 住所不備チェックを使う場合は、設定画面の「住所不備チェック」タブからモードと対象住所を設定してください。
 
 == Frequently Asked Questions ==
 
@@ -76,9 +84,21 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 管理者が郵便番号DB更新を実行した場合のみ、日本郵便の公式データを取得します。
 
+= 顧客の住所情報は日本郵便や外部APIへ送信されますか？ =
+
+いいえ。顧客の住所補完時には、WordPress内に保存されたローカル郵便番号DBを検索します。
+
 = WooCommerce Blocks に対応していますか？ =
 
 はい。WooCommerce Blocks の購入手続き・カート住所フィールド更新に対応します。
+
+= 住所不備チェックでは何を確認できますか？ =
+
+番地らしき表記が不足している住所や、郵便番号DBの町域名だけで住所入力が止まっている可能性を確認できます。
+
+= 住所不備チェックは購入を止めますか？ =
+
+設定により異なります。OFF、警告モード、停止モードを選択できます。
 
 = WooCommerce は必須ですか？ =
 
@@ -86,9 +106,24 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 == Changelog ==
 
+= 1.1.8 =
+* WordPress.org 公開用に readme の英語要件へ対応しました。
+* 管理画面のタブ化と住所不備チェック機能を含む公開版として整理しました。
+
+= 1.1.7 =
+* Updated version numbering for WordPress.org release workflow.
+* Adjusted readme metadata for Plugin Check compatibility.
+
+= 1.1.6 =
+* Added tabbed settings screen.
+* Added address validation settings.
+* Added warning and blocking modes for incomplete address checks.
+* Added billing/shipping target selection for address validation.
+* Added editable warning and blocking messages.
+
 = 1.1.4 =
-* WordPress.org 表示用の説明文を日本語化しました。
-* 郵便番号DBと外部通信に関する説明を明確化しました。
+* Updated the WordPress.org plugin card short description and main description.
+* Prepared WordPress.org plugin directory icon assets.
 
 = 1.1.3 =
 * Reduced Plugin Check errors related to filesystem access, uploaded CSV handling, and prepared SQL checks.
@@ -159,4 +194,3 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 * Rebuilt lookup logic around a local postal code database.
 * Added CSV download, manual CSV import, and postal data deletion tools.
 * Improved support for classic WooCommerce fields and WooCommerce Blocks fields.
-

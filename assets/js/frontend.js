@@ -2,7 +2,26 @@
   'use strict';
 
   var cfg = window.WKJPAH || {};
-  var lastZipByName = {};
+  var lastZipByScope = {};
+  var addressRowsByScope = {};
+  var managedTownByScope = {};
+  var lookupSeqByScope = {};
+  var wkjpahWritingElements = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+
+  var prefectureByCode = {
+    JP01: '北海道', JP02: '青森県', JP03: '岩手県', JP04: '宮城県', JP05: '秋田県', JP06: '山形県', JP07: '福島県',
+    JP08: '茨城県', JP09: '栃木県', JP10: '群馬県', JP11: '埼玉県', JP12: '千葉県', JP13: '東京都', JP14: '神奈川県',
+    JP15: '新潟県', JP16: '富山県', JP17: '石川県', JP18: '福井県', JP19: '山梨県', JP20: '長野県', JP21: '岐阜県',
+    JP22: '静岡県', JP23: '愛知県', JP24: '三重県', JP25: '滋賀県', JP26: '京都府', JP27: '大阪府', JP28: '兵庫県',
+    JP29: '奈良県', JP30: '和歌山県', JP31: '鳥取県', JP32: '島根県', JP33: '岡山県', JP34: '広島県', JP35: '山口県',
+    JP36: '徳島県', JP37: '香川県', JP38: '愛媛県', JP39: '高知県', JP40: '福岡県', JP41: '佐賀県', JP42: '長崎県',
+    JP43: '熊本県', JP44: '大分県', JP45: '宮崎県', JP46: '鹿児島県', JP47: '沖縄県'
+  };
+
+  var prefectureCodeByName = {};
+  Object.keys(prefectureByCode).forEach(function (code) {
+    prefectureCodeByName[prefectureByCode[code]] = code;
+  });
 
   function log() {
     if (cfg.debug === 'yes' && window.console && console.log) {
@@ -12,6 +31,10 @@
 
   function normalizeZip(value) {
     return (value || '').toString().replace(/[^0-9]/g, '').slice(0, 7);
+  }
+
+  function normalizeText(value) {
+    return (value || '').toString().replace(/[\s　]+/g, '').trim();
   }
 
   function cssEscape(value) {
@@ -24,19 +47,89 @@
     return document.querySelector('[name="' + cssEscape(name) + '"]');
   }
 
+  function inputKey(el) {
+    if (!el) return '';
+    return el.name || el.id || 'zip';
+  }
+
   function dispatchEvents(el) {
     if (!el) return;
-    ['input', 'change'].forEach(function (type) {
-      var ev = new Event(type, { bubbles: true });
-      el.dispatchEvent(ev);
-    });
+    if (wkjpahWritingElements) wkjpahWritingElements.add(el);
+    try {
+      ['input', 'change'].forEach(function (type) {
+        var ev = new Event(type, { bubbles: true });
+        el.dispatchEvent(ev);
+      });
+    } finally {
+      if (wkjpahWritingElements) wkjpahWritingElements.delete(el);
+    }
   }
 
   function setValue(el, value) {
     if (!el || value == null) return;
     if (cfg.overwrite !== 'always' && el.value) return;
+    if ((el.value || '').toString() === value.toString()) return;
     el.value = value;
     dispatchEvents(el);
+  }
+
+  // Prefecture and municipality are deterministic postal-code components.
+  // Unlike street/town address, they must be corrected even when an old value exists.
+  function setValueForced(el, value) {
+    if (!el || value == null || value === '') return;
+    if ((el.value || '').toString() === value.toString()) return;
+    el.value = value;
+    dispatchEvents(el);
+  }
+
+  // In empty-only mode, WJAH may replace a non-empty town only when this page
+  // session still knows that exact value was written by WJAH and the shopper has
+  // not edited it since. This state is kept only in JavaScript memory.
+  function canReplaceManagedTown(currentValue, managedState, newTown) {
+    if (!newTown) return false;
+    if (cfg.overwrite === 'always') return true;
+
+    var current = normalizeText(currentValue);
+    if (!current) return true;
+    if (!managedState || managedState.userModified) return false;
+
+    var previous = normalizeText(managedState.town || '');
+    return !!previous && current === previous;
+  }
+
+  function prefectureCode(prefecture) {
+    return prefectureCodeByName[(prefecture || '').toString()] || '';
+  }
+
+  function setPrefectureForced(el, prefecture) {
+    if (!el || !prefecture) return;
+
+    var code = prefectureCode(prefecture);
+    var tag = el.tagName ? el.tagName.toLowerCase() : '';
+
+    if (tag === 'select') {
+      var desired = '';
+      Array.prototype.some.call(el.options || [], function (option) {
+        var optionValue = (option.value || '').toString();
+        var optionText = (option.text || '').toString();
+        var displayFromCode = prefectureByCode[optionValue.toUpperCase()] || '';
+        if ((code && optionValue.toUpperCase() === code) ||
+            normalizeText(optionText) === normalizeText(prefecture) ||
+            normalizeText(displayFromCode) === normalizeText(prefecture) ||
+            normalizeText(optionValue) === normalizeText(prefecture)) {
+          desired = optionValue;
+          return true;
+        }
+        return false;
+      });
+      setValueForced(el, desired || code || prefecture);
+      return;
+    }
+
+    // WooCommerce commonly stores Japanese states as JP01-JP47.
+    // Preserve that representation when the current field already uses a code.
+    var current = (el.value || '').toString().toUpperCase();
+    setValueForced(el, /^JP\d{2}$/.test(current) && code ? code : prefecture);
   }
 
   function detectPrefix(postcodeEl) {
@@ -46,6 +139,66 @@
     if (name === 'shipping_postcode') return 'shipping';
     if (name === 'calc_shipping_postcode') return 'calc_shipping';
     return '';
+  }
+
+  function stateScope(prefix, el) {
+    var value = (prefix || '').toString().toLowerCase();
+    if (value.indexOf('calc_shipping') !== -1) return 'calc_shipping';
+    if (value.indexOf('shipping') !== -1) return 'shipping';
+    if (value.indexOf('billing') !== -1) return 'billing';
+    return value || inputKey(el);
+  }
+
+  function detectAddressPrefix(addressEl) {
+    if (!addressEl) return '';
+    var name = addressEl.name || '';
+    var id = addressEl.id || '';
+    if (name.indexOf('[address_1]') !== -1) return name.replace('[address_1]', '');
+    if (name === 'billing_address_1' || id === 'billing_address_1') return 'billing';
+    if (name === 'shipping_address_1' || id === 'shipping_address_1') return 'shipping';
+    return '';
+  }
+
+  function noteAddressEdit(el) {
+    var prefix = detectAddressPrefix(el);
+    if (!prefix) return;
+    var scope = stateScope(prefix, el);
+    var managed = managedTownByScope[scope];
+    if (!managed) return;
+    if (wkjpahWritingElements && wkjpahWritingElements.has(el)) return;
+
+    // Any value that no longer exactly matches WJAH's last managed town is treated
+    // as shopper/external input and is never auto-overwritten in empty-only mode.
+    if (normalizeText(el.value || '') !== normalizeText(managed.town || '')) {
+      managed.userModified = true;
+    }
+  }
+
+  function bootstrapManagedTown(scope, fields, zip, rows) {
+    if (!scope || managedTownByScope[scope] || !fields || !fields.address1) return;
+    var current = normalizeText(fields.address1.value || '');
+    if (!current) return;
+
+    var matchedTown = '';
+    (rows || []).some(function (row) {
+      var town = row && row.town ? row.town.toString() : '';
+      if (town && current === normalizeText(town)) {
+        matchedTown = town;
+        return true;
+      }
+      return false;
+    });
+
+    // Migration/re-render fallback: if address_1 contains only the exact postal town
+    // for the currently resolved postcode, it is safe to treat that town as managed.
+    // Any added house number, building text, or other edit prevents ownership.
+    if (matchedTown) {
+      managedTownByScope[scope] = {
+        postcode: zip,
+        town: matchedTown,
+        userModified: false
+      };
+    }
   }
 
   function fieldsFor(prefix) {
@@ -126,45 +279,207 @@
     return out;
   }
 
-  function persistBlocks(prefix, zip, address) {
-    var cd = getCustomerData() || {};
+  function buildBlocksAddress(base, zip, address, managedState) {
+    base = base && typeof base === 'object' ? base : {};
     var patch = {
       country: 'JP',
       postcode: zip,
-      state: address.pref || '',
-      city: address.city || '',
-      address_1: cfg.autoFillAddr1 === 'yes' ? (address.town || '') : ''
+      state: prefectureCode(address.pref || '') || address.pref || '',
+      city: address.city || ''
     };
+    var townManaged = false;
+
+    if (cfg.autoFillAddr1 === 'yes' && canReplaceManagedTown(base.address_1 || '', managedState, address.town || '')) {
+      patch.address_1 = address.town || '';
+      townManaged = true;
+    }
+
+    return {
+      address: mergeAddress(base, patch),
+      townManaged: townManaged
+    };
+  }
+
+  function persistBlocks(prefix, zip, address, managedState) {
+    var cd = getCustomerData() || {};
     var payload = {};
+    var townManaged = false;
+    var built;
+
     if (prefix.indexOf('shipping_address') !== -1 || prefix === 'shipping' || prefix === 'calc_shipping') {
-      payload.shippingAddress = mergeAddress(cd.shippingAddress || {}, patch);
+      built = buildBlocksAddress(cd.shippingAddress || {}, zip, address, managedState);
+      payload.shippingAddress = built.address;
+      townManaged = townManaged || built.townManaged;
     }
     if (prefix.indexOf('billing_address') !== -1 || prefix === 'billing') {
-      payload.billingAddress = mergeAddress(cd.billingAddress || {}, patch);
+      built = buildBlocksAddress(cd.billingAddress || {}, zip, address, managedState);
+      payload.billingAddress = built.address;
+      townManaged = townManaged || built.townManaged;
     }
     if (Object.keys(payload).length) updateCustomerData(payload);
+    return townManaged;
   }
 
   function applyAddress(postcodeEl, address) {
     var prefix = detectPrefix(postcodeEl);
+    var scope = stateScope(prefix, postcodeEl);
     var fields = fieldsFor(prefix);
     var zip = normalizeZip(postcodeEl.value);
+    bootstrapManagedTown(scope, fields, zip, [address]);
+    var managedState = managedTownByScope[scope] || null;
+    var townManaged = false;
 
     setValue(fields.country, 'JP');
     setValue(fields.postcode, zip);
-    setValue(fields.state, address.pref || '');
-    setValue(fields.city, address.city || '');
-    if (cfg.autoFillAddr1 === 'yes') setValue(fields.address1, address.town || '');
 
-    persistBlocks(prefix, zip, address);
+    // Postal code defines prefecture and municipality, so stale values must not survive.
+    setPrefectureForced(fields.state, address.pref || '');
+    setValueForced(fields.city, address.city || '');
+
+    // Town is replaced only when the current value is blank or still exactly matches
+    // the WJAH-managed town for this billing/shipping scope. Detailed shopper input
+    // remains untouched in empty-only mode.
+    if (cfg.autoFillAddr1 === 'yes' && fields.address1 && canReplaceManagedTown(fields.address1.value || '', managedState, address.town || '')) {
+      setValueForced(fields.address1, address.town || '');
+      townManaged = true;
+    }
+
+    townManaged = persistBlocks(prefix, zip, address, managedState) || townManaged;
+
+    if (townManaged && address.town) {
+      managedTownByScope[scope] = {
+        postcode: zip,
+        town: address.town,
+        userModified: false
+      };
+    } else if (managedState && fields.address1 && normalizeText(fields.address1.value || '') !== normalizeText(managedState.town || '')) {
+      managedState.userModified = true;
+    }
+
     log('applied', prefix, address);
+  }
+
+  function stateDisplayValue(el) {
+    if (!el) return '';
+    var value = (el.value || '').toString();
+    var upper = value.toUpperCase();
+    if (prefectureByCode[upper]) return prefectureByCode[upper];
+    if (el.tagName && el.tagName.toLowerCase() === 'select' && el.selectedIndex >= 0) {
+      var option = el.options[el.selectedIndex];
+      if (option && option.text) return option.text;
+    }
+    return value;
+  }
+
+  function uniqueExpected(rows, key) {
+    var out = [];
+    (rows || []).forEach(function (row) {
+      var value = row && row[key] ? row[key].toString() : '';
+      if (value && out.indexOf(value) === -1) out.push(value);
+    });
+    return out;
+  }
+
+  function matchesAny(value, expected) {
+    var needle = normalizeText(value);
+    if (!needle) return true;
+    return expected.some(function (candidate) {
+      return needle === normalizeText(candidate);
+    });
+  }
+
+  function ensureWarning(postcodeEl) {
+    if (!postcodeEl) return null;
+    if (postcodeEl._wkjpahConsistencyWarning && document.documentElement.contains(postcodeEl._wkjpahConsistencyWarning)) {
+      return postcodeEl._wkjpahConsistencyWarning;
+    }
+    var notice = document.createElement('div');
+    notice.className = 'wkjpah-consistency-warning';
+    notice.setAttribute('role', 'status');
+    notice.setAttribute('aria-live', 'polite');
+    notice.hidden = true;
+    var anchor = postcodeEl.parentElement || postcodeEl;
+    if (anchor.parentNode) anchor.parentNode.insertBefore(notice, anchor.nextSibling);
+    postcodeEl._wkjpahConsistencyWarning = notice;
+    return notice;
+  }
+
+  function clearWarning(postcodeEl) {
+    var notice = postcodeEl && postcodeEl._wkjpahConsistencyWarning;
+    if (!notice) return;
+    notice.textContent = '';
+    notice.hidden = true;
+  }
+
+  function checkConsistency(postcodeEl) {
+    if (!postcodeEl || cfg.addressCheckMode === 'off') {
+      clearWarning(postcodeEl);
+      return;
+    }
+
+    var zip = normalizeZip(postcodeEl.value);
+    var prefix = detectPrefix(postcodeEl);
+    var scope = stateScope(prefix, postcodeEl);
+    var rows = addressRowsByScope[scope] || [];
+    if (zip.length !== 7 || !rows.length) {
+      clearWarning(postcodeEl);
+      return;
+    }
+
+    var fields = fieldsFor(prefix);
+    var messages = [];
+    var expectedPref = uniqueExpected(rows, 'pref');
+    var expectedCity = uniqueExpected(rows, 'city');
+
+    if (cfg.checkPrefectureMatch === 'yes' && fields.state && fields.state.value && !matchesAny(stateDisplayValue(fields.state), expectedPref)) {
+      messages.push('郵便番号 ' + zip.slice(0, 3) + '-' + zip.slice(3) + ' の都道府県は「' + expectedPref.join(' / ') + '」です。現在の都道府県を確認してください。');
+    }
+
+    if (cfg.checkCityMatch === 'yes' && fields.city && fields.city.value && !matchesAny(fields.city.value, expectedCity)) {
+      messages.push('郵便番号 ' + zip.slice(0, 3) + '-' + zip.slice(3) + ' の市区町村は「' + expectedCity.join(' / ') + '」です。現在の市区町村を確認してください。');
+    }
+
+    if (!messages.length) {
+      clearWarning(postcodeEl);
+      return;
+    }
+
+    var notice = ensureWarning(postcodeEl);
+    if (!notice) return;
+    var suffix = cfg.addressCheckMode === 'block' ? ' このままでは注文を確定できません。' : ' 入力内容を確認してください。';
+    notice.textContent = messages.join(' ') + suffix;
+    notice.hidden = false;
+  }
+
+  function checkAllConsistency() {
+    Array.prototype.forEach.call(document.querySelectorAll('input, select'), function (el) {
+      if (isPostcodeInput(el)) checkConsistency(el);
+    });
   }
 
   function lookup(postcodeEl) {
     var zip = normalizeZip(postcodeEl.value);
-    if (zip.length !== 7) return;
-    if (lastZipByName[postcodeEl.name || postcodeEl.id || 'zip'] === zip) return;
-    lastZipByName[postcodeEl.name || postcodeEl.id || 'zip'] = zip;
+    var prefix = detectPrefix(postcodeEl);
+    var scope = stateScope(prefix, postcodeEl);
+    if (zip.length !== 7) {
+      clearWarning(postcodeEl);
+      return;
+    }
+
+    // Before changing postcode state, recover ownership from the previously resolved
+    // postcode when address_1 still consists only of that postcode's exact town.
+    if (addressRowsByScope[scope] && addressRowsByScope[scope].length) {
+      bootstrapManagedTown(scope, fieldsFor(prefix), lastZipByScope[scope] || '', addressRowsByScope[scope]);
+    }
+
+    if (lastZipByScope[scope] === zip && addressRowsByScope[scope] && addressRowsByScope[scope].length) {
+      applyAddress(postcodeEl, addressRowsByScope[scope][0]);
+      window.setTimeout(function () { checkConsistency(postcodeEl); }, 0);
+      return;
+    }
+    lastZipByScope[scope] = zip;
+    lookupSeqByScope[scope] = (lookupSeqByScope[scope] || 0) + 1;
+    var requestSeq = lookupSeqByScope[scope];
 
     var body = new URLSearchParams();
     body.append('action', cfg.action);
@@ -179,11 +494,20 @@
     })
       .then(function (res) { return res.json(); })
       .then(function (json) {
+        // Ignore an older response if the shopper has already entered another postcode.
+        if (requestSeq !== lookupSeqByScope[scope] || normalizeZip(postcodeEl.value) !== zip) {
+          log('stale lookup ignored', zip);
+          return;
+        }
         if (!json || !json.success || !json.data || !json.data.addresses || !json.data.addresses.length) {
+          addressRowsByScope[scope] = [];
+          clearWarning(postcodeEl);
           log('not found', zip, json);
           return;
         }
+        addressRowsByScope[scope] = json.data.addresses;
         applyAddress(postcodeEl, json.data.addresses[0]);
+        window.setTimeout(function () { checkConsistency(postcodeEl); }, 0);
       })
       .catch(function (e) { log('lookup error', e); });
   }
@@ -203,12 +527,31 @@
 
   function onInput(e) {
     var el = e.target;
-    if (!isPostcodeInput(el)) return;
-    var zip = normalizeZip(el.value);
-    if (zip.length === 7) lookup(el);
+    noteAddressEdit(el);
+    if (isPostcodeInput(el)) {
+      var zip = normalizeZip(el.value);
+      if (zip.length === 7) lookup(el);
+      else clearWarning(el);
+      return;
+    }
+    // State/city edits may create or resolve a mismatch after postal lookup.
+    checkAllConsistency();
+  }
+
+  function scanExistingPostcodes() {
+    Array.prototype.forEach.call(document.querySelectorAll('input, select'), function (el) {
+      if (isPostcodeInput(el) && normalizeZip(el.value).length === 7) lookup(el);
+    });
   }
 
   document.addEventListener('input', onInput, true);
   document.addEventListener('change', onInput, true);
   document.addEventListener('blur', onInput, true);
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scanExistingPostcodes);
+  } else {
+    scanExistingPostcodes();
+  }
+  window.setTimeout(scanExistingPostcodes, 600);
 })();

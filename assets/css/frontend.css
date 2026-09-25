@@ -1,0 +1,14 @@
+.wkjpah-consistency-warning {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.wkjpah-consistency-warning[hidden] {
+  display: none !important;
+}

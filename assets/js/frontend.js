@@ -65,11 +65,27 @@
     }
   }
 
+  function writeElementValue(el, value) {
+    if (!el) return;
+    var prototype = el.tagName && el.tagName.toLowerCase() === 'select'
+      ? window.HTMLSelectElement && window.HTMLSelectElement.prototype
+      : window.HTMLInputElement && window.HTMLInputElement.prototype;
+    var descriptor = prototype ? Object.getOwnPropertyDescriptor(prototype, 'value') : null;
+
+    // Blocks fields are controlled by React. Calling the native setter makes the
+    // subsequent input/change events visible to React as well as classic checkout.
+    if (descriptor && typeof descriptor.set === 'function') {
+      descriptor.set.call(el, value);
+    } else {
+      el.value = value;
+    }
+  }
+
   function setValue(el, value) {
     if (!el || value == null) return;
     if (cfg.overwrite !== 'always' && el.value) return;
     if ((el.value || '').toString() === value.toString()) return;
-    el.value = value;
+    writeElementValue(el, value);
     dispatchEvents(el);
   }
 
@@ -78,7 +94,7 @@
   function setValueForced(el, value) {
     if (!el || value == null || value === '') return;
     if ((el.value || '').toString() === value.toString()) return;
-    el.value = value;
+    writeElementValue(el, value);
     dispatchEvents(el);
   }
 
@@ -261,7 +277,18 @@
     try {
       var cartStore = getCartStore();
       if (!cartStore || !window.wp || !wp.data || !wp.data.dispatch) return false;
-      wp.data.dispatch(cartStore).updateCustomerData(payload, true);
+      var dispatcher = wp.data.dispatch(cartStore);
+
+      // Keep the Blocks-controlled inputs in sync immediately. updateCustomerData
+      // persists the same payload to Store API, while these actions update the
+      // local cart store that renders the address fields.
+      if (payload.shippingAddress && typeof dispatcher.setShippingAddress === 'function') {
+        dispatcher.setShippingAddress(payload.shippingAddress);
+      }
+      if (payload.billingAddress && typeof dispatcher.setBillingAddress === 'function') {
+        dispatcher.setBillingAddress(payload.billingAddress);
+      }
+      dispatcher.updateCustomerData(payload, true);
       return true;
     } catch (e) {
       log('updateCustomerData failed', e);
@@ -329,6 +356,10 @@
     var managedState = managedTownByScope[scope] || null;
     var townManaged = false;
 
+    // Persist to the Blocks cart store before dispatching DOM events so a React
+    // re-render cannot restore the previous municipality over the WJAH result.
+    townManaged = persistBlocks(prefix, zip, address, managedState) || townManaged;
+
     setValue(fields.country, 'JP');
     setValue(fields.postcode, zip);
 
@@ -343,8 +374,6 @@
       setValueForced(fields.address1, address.town || '');
       townManaged = true;
     }
-
-    townManaged = persistBlocks(prefix, zip, address, managedState) || townManaged;
 
     if (townManaged && address.town) {
       managedTownByScope[scope] = {

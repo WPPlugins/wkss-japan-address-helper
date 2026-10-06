@@ -4,7 +4,7 @@ Tags: woocommerce, japan, address, postcode, zipcode
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.21
+Stable tag: 1.1.22
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -100,6 +100,12 @@ WKSS Japan Address Helperは、日本のWooCommerceストア向けに、郵便�
 はい。住所不備チェックは、無効、警告モード、停止モードから選択できます。対象は請求先、配送先、または両方から選択できます。停止モードでは、郵便番号と都道府県または市区町村の不一致を注文確定前にサーバー側で拒否します。
 
 == Changelog ==
+
+= 1.1.22 =
+
+* カートブロックと購入手続きブロックで、市区町村の住所補完結果が確実に反映されるよう、DOMイベントより先にWooCommerce公式のカートデータストアを同期するよう改善しました。
+* Reactで管理される住所入力欄がWJAHの変更を認識できるよう、input／select要素の標準値設定処理を使用しました。クラシック購入手続きの動作には影響しません。
+* 利用者が入力した番地・建物名を維持し、住所解析コア、クラシック／Blocksのサーバー側検証、設定、データベース構造は変更していません。
 
 = 1.1.21 =
 

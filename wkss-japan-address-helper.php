@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WKSS Japan Address Helper
  * Description: Helps WooCommerce stores in Japan fill address fields from Japanese postal codes. Uses a local postal code database for normal address lookup.
- * Version: 1.1.21
+ * Version: 1.1.22
  * Author: WKSS
  * Author URI: https://custombox.wakaiss.com/
  * Text Domain: wkss-japan-address-helper
@@ -23,7 +23,7 @@ require_once __DIR__ . '/includes/class-wkjpah-address-core.php';
 require_once __DIR__ . '/includes/class-wkjpah-woocommerce-adapter.php';
 
 final class WKSS_Japan_Address_Helper {
-	const VERSION = '1.1.21';
+	const VERSION = '1.1.22';
 	const OPTION_SETTINGS = 'wkjpah_settings';
 	const OPTION_DATA_INFO = 'wkjpah_data_info';
 	const NONCE_ACTION = 'wkjpah_nonce_action';

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: WKSS Japan Address Helper
- * Description: Helps WooCommerce stores in Japan fill address fields from Japanese postal codes. Uses a local postal code database for normal address lookup.
- * Version: 1.1.22
+ * Description: Manages a local Japanese postal-code database and provides address assistance when a supported address platform is active.
+ * Version: 1.1.34
  * Author: WKSS
  * Author URI: https://custombox.wakaiss.com/
  * Text Domain: wkss-japan-address-helper
@@ -10,7 +10,6 @@
  * Requires at least: 6.0
  * Requires PHP: 7.4
  * WC requires at least: 7.0
- * Requires Plugins: woocommerce
  * License: GPL v2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  */
@@ -21,9 +20,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once __DIR__ . '/includes/class-wkjpah-address-core.php';
 require_once __DIR__ . '/includes/class-wkjpah-woocommerce-adapter.php';
+require_once __DIR__ . '/wkss-admin-hub.php';
 
 final class WKSS_Japan_Address_Helper {
-	const VERSION = '1.1.22';
+	const VERSION = '1.1.34';
 	const OPTION_SETTINGS = 'wkjpah_settings';
 	const OPTION_DATA_INFO = 'wkjpah_data_info';
 	const NONCE_ACTION = 'wkjpah_nonce_action';
@@ -49,6 +49,9 @@ final class WKSS_Japan_Address_Helper {
 	/** @var WKJPAH_WooCommerce_Adapter */
 	private $woocommerce_adapter;
 
+	/** @var string */
+	private $import_db_error = '';
+
 	public static function instance() {
 		if ( null === self::$instance ) {
 			self::$instance = new self();
@@ -61,15 +64,33 @@ final class WKSS_Japan_Address_Helper {
 
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend' ), 20 );
 		add_action( 'admin_menu', array( $this, 'admin_menu' ) );
+		add_filter( 'wkss_admin_hub_entries', array( $this, 'register_admin_hub_entry' ) );
 		add_action( 'admin_init', array( $this, 'handle_admin_actions' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( $this, 'plugin_action_links' ) );
+		add_filter( 'upgrader_pre_install', array( $this, 'protect_plugin_update' ), 10, 2 );
 
 		add_action( 'wp_ajax_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
 		add_action( 'wp_ajax_nopriv_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
 
 		$this->address_core = new WKJPAH_Address_Core( array( $this, 'lookup_postal_rows' ) );
-		$this->woocommerce_adapter = new WKJPAH_WooCommerce_Adapter( $this->address_core, array( __CLASS__, 'get_settings' ) );
+		add_action( 'plugins_loaded', array( $this, 'init_woocommerce_adapter' ), 20 );
+	}
+
+	public function init_woocommerce_adapter() {
+		if ( class_exists( 'WooCommerce' ) || defined( 'WC_VERSION' ) ) {
+			$this->woocommerce_adapter = new WKJPAH_WooCommerce_Adapter( $this->address_core, array( __CLASS__, 'get_settings' ) );
+		}
+	}
+
+	private function admin_capability() {
+		return class_exists( 'WooCommerce' ) || defined( 'WC_VERSION' ) ? 'manage_woocommerce' : 'manage_options';
+	}
+
+	private function admin_page_url( $args = array() ) {
+		$hub_available = function_exists( 'wkss_admin_hub_contract_is_compatible' ) && wkss_admin_hub_contract_is_compatible();
+		$base_url = $hub_available || class_exists( 'WooCommerce' ) || defined( 'WC_VERSION' ) ? 'admin.php' : 'options-general.php';
+		return add_query_arg( array_merge( array( 'page' => 'wkss-japan-address-helper' ), $args ), admin_url( $base_url ) );
 	}
 
 	public static function table_name() {
@@ -105,6 +126,9 @@ final class WKSS_Japan_Address_Helper {
 
 	public static function activate() {
 		self::create_table();
+		if ( function_exists( 'wkss_admin_hub_grant_capability' ) ) {
+			wkss_admin_hub_grant_capability();
+		}
 		if ( false === get_option( self::OPTION_SETTINGS, false ) ) {
 			add_option( self::OPTION_SETTINGS, self::default_settings() );
 		}
@@ -115,6 +139,7 @@ final class WKSS_Japan_Address_Helper {
 				'rows'       => 0,
 			) );
 		}
+		update_option( 'wkjpah_integrity_status', self::calculate_integrity() );
 	}
 
 	private static function create_table() {
@@ -128,10 +153,10 @@ final class WKSS_Japan_Address_Helper {
 			zip CHAR(7) NOT NULL,
 			pref VARCHAR(32) NOT NULL DEFAULT '',
 			city VARCHAR(128) NOT NULL DEFAULT '',
-			town VARCHAR(255) NOT NULL DEFAULT '',
+			town TEXT NOT NULL,
 			pref_kana VARCHAR(64) NOT NULL DEFAULT '',
 			city_kana VARCHAR(255) NOT NULL DEFAULT '',
-			town_kana VARCHAR(255) NOT NULL DEFAULT '',
+			town_kana TEXT NOT NULL,
 			PRIMARY KEY  (id),
 			KEY zip (zip)
 		) {$charset_collate};";
@@ -139,20 +164,43 @@ final class WKSS_Japan_Address_Helper {
 	}
 
 	public function plugin_action_links( $links ) {
-		$settings_link = '<a href="' . esc_url( admin_url( 'admin.php?page=wkss-japan-address-helper' ) ) . '">設定</a>';
+		$settings_link = '<a href="' . esc_url( $this->admin_page_url() ) . '">設定</a>';
 		array_unshift( $links, $settings_link );
 		return $links;
 	}
 
 	public function admin_menu() {
+		if ( function_exists( 'wkss_admin_hub_contract_is_compatible' ) && wkss_admin_hub_contract_is_compatible() && function_exists( 'wkss_admin_hub_add_submenu' ) ) {
+			wkss_admin_hub_add_submenu(
+				'WKSS Japan Address Helper',
+				'WKSS Japan Address Helper',
+				$this->admin_capability(),
+				'wkss-japan-address-helper',
+				array( $this, 'render_admin_page' )
+			);
+			return;
+		}
+
+		$parent = class_exists( 'WooCommerce' ) || defined( 'WC_VERSION' ) ? 'woocommerce' : 'options-general.php';
 		add_submenu_page(
-			'woocommerce',
+			$parent,
 			'WKSS Japan Address Helper',
 			'WKSS Japan Address Helper',
-			'manage_woocommerce',
+			$this->admin_capability(),
 			'wkss-japan-address-helper',
 			array( $this, 'render_admin_page' )
 		);
+	}
+
+	public function register_admin_hub_entry( $entries ) {
+		$entries = is_array( $entries ) ? $entries : array();
+		$entries['wjah'] = array(
+			'label'      => 'WKSS Japan Address Helper',
+			'slug'       => 'wkss-japan-address-helper',
+			'capability' => $this->admin_capability(),
+			'order'      => 90,
+		);
+		return $entries;
 	}
 
 	public function enqueue_admin( $hook ) {
@@ -206,8 +254,13 @@ final class WKSS_Japan_Address_Helper {
 			'autoFillAddr1'          => $settings['auto_fill_addr1'],
 			'overwrite'              => $settings['overwrite'],
 			'addressCheckMode'       => $settings['address_check_mode'],
+			'addressCheckTarget'     => $settings['address_check_target'],
+			'addressCheckMinLength'  => absint( $settings['address_check_min_length'] ),
+			'requireHouseNumber'     => $settings['address_check_require_number'],
+			'checkPostalTownOnly'    => $settings['address_check_postal_town'],
 			'checkPrefectureMatch'   => $settings['address_check_prefecture_match'],
 			'checkCityMatch'         => $settings['address_check_city_match'],
+			'addressCheckWarningMessage' => $settings['address_check_warning_message'],
 			'debug'                  => $settings['debug'],
 		) );
 	}
@@ -261,7 +314,7 @@ final class WKSS_Japan_Address_Helper {
 	}
 
 	public function handle_admin_actions() {
-		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+		if ( ! current_user_can( $this->admin_capability() ) ) {
 			return;
 		}
 		if ( empty( $_POST['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'wkjpah_admin_action' ) ) {
@@ -331,8 +384,13 @@ final class WKSS_Japan_Address_Helper {
 		}
 
 		if ( 'download_import' === $action ) {
+			if ( ! $this->acquire_import_lock() ) {
+				update_option( 'wkjpah_last_error', '別の郵便番号データ更新が実行中です。完了後に再度お試しください。' );
+				$this->redirect_with_notice( 'import_failed', 'data' );
+			}
 			$force = ! empty( $_POST['force_import'] );
 			$result = $this->download_and_import( $force );
+			$this->release_import_lock();
 			if ( 'skipped' === $result ) {
 				$this->redirect_with_notice( 'import_skipped', 'data' );
 			}
@@ -340,7 +398,12 @@ final class WKSS_Japan_Address_Helper {
 		}
 
 		if ( 'upload_import' === $action ) {
+			if ( ! $this->acquire_import_lock() ) {
+				update_option( 'wkjpah_last_error', '別の郵便番号データ更新が実行中です。完了後に再度お試しください。' );
+				$this->redirect_with_notice( 'import_failed', 'data' );
+			}
 			$result = $this->upload_and_import();
+			$this->release_import_lock();
 			$this->redirect_with_notice( $result ? 'import_success' : 'import_failed', 'data' );
 		}
 
@@ -348,6 +411,45 @@ final class WKSS_Japan_Address_Helper {
 			$this->clear_data();
 			$this->redirect_with_notice( 'data_cleared', 'data' );
 		}
+
+		if ( 'export_settings' === $action ) {
+			$this->export_settings();
+		}
+
+		if ( 'restore_settings' === $action ) {
+			$result = $this->restore_settings();
+			$this->redirect_with_notice( $result ? 'restore_success' : 'restore_failed', 'backup' );
+		}
+
+		if ( 'reset_settings' === $action ) {
+			update_option( self::OPTION_SETTINGS, self::default_settings() );
+			$this->redirect_with_notice( 'reset_success', 'backup' );
+		}
+
+		if ( 'allow_update' === $action ) {
+			set_site_transient( 'wkjpah_update_consent', 1, 15 * MINUTE_IN_SECONDS );
+			$this->redirect_with_notice( 'update_allowed', 'backup' );
+		}
+
+		if ( 'complete_delete' === $action ) {
+			$confirmation = isset( $_POST['complete_delete_confirmation'] ) ? sanitize_text_field( wp_unslash( $_POST['complete_delete_confirmation'] ) ) : '';
+			if ( 'WJAHのデータを完全削除' !== $confirmation ) {
+				$this->redirect_with_notice( 'delete_confirmation_failed', 'backup' );
+			}
+			$this->complete_delete();
+		}
+	}
+
+	private function acquire_import_lock() {
+		$lock = get_option( 'wkjpah_import_lock', 0 );
+		if ( $lock && ( time() - absint( $lock ) ) > HOUR_IN_SECONDS ) {
+			delete_option( 'wkjpah_import_lock' );
+		}
+		return add_option( 'wkjpah_import_lock', time(), '', false );
+	}
+
+	private function release_import_lock() {
+		delete_option( 'wkjpah_import_lock' );
 	}
 
 	private function redirect_with_notice( $notice, $tab = '' ) {
@@ -357,11 +459,104 @@ final class WKSS_Japan_Address_Helper {
 			'wkjpah_notice_nonce'  => wp_create_nonce( 'wkjpah_notice' ),
 		);
 		$tab = sanitize_key( (string) $tab );
-		if ( in_array( $tab, array( 'basic', 'address-check', 'data', 'spec' ), true ) ) {
+		if ( in_array( $tab, array( 'basic', 'address-check', 'data', 'spec', 'wkss', 'backup' ), true ) ) {
 			$args['wkjpah_tab'] = $tab;
 		}
-		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
+		wp_safe_redirect( $this->admin_page_url( $args ) );
 		exit;
+	}
+
+	public function protect_plugin_update( $response, $hook_extra ) {
+		if ( ! is_array( $hook_extra ) || 'plugin' !== ( isset( $hook_extra['type'] ) ? $hook_extra['type'] : '' ) ) return $response;
+		$plugins = array();
+		if ( ! empty( $hook_extra['plugin'] ) ) $plugins[] = $hook_extra['plugin'];
+		if ( ! empty( $hook_extra['plugins'] ) && is_array( $hook_extra['plugins'] ) ) $plugins = array_merge( $plugins, $hook_extra['plugins'] );
+		if ( ! in_array( plugin_basename( __FILE__ ), $plugins, true ) ) return $response;
+		if ( get_site_transient( 'wkjpah_update_consent' ) ) {
+			delete_site_transient( 'wkjpah_update_consent' );
+			return $response;
+		}
+		return new WP_Error( 'wkjpah_update_consent_required', 'WKSS Japan Address Helper の更新には、管理画面の「バックアップ・保守」タブで事前同意が必要です。' );
+	}
+
+	private function export_settings() {
+		$payload = array(
+			'plugin'      => 'wkss-japan-address-helper',
+			'version'     => self::VERSION,
+			'exported_at' => current_time( 'mysql' ),
+			'settings'    => self::get_settings(),
+		);
+		nocache_headers();
+		header( 'Content-Type: application/json; charset=utf-8' );
+		header( 'Content-Disposition: attachment; filename="wkjpah-settings-' . gmdate( 'Ymd-His' ) . '.json"' );
+		echo wp_json_encode( $payload, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT );
+		exit;
+	}
+
+	private function restore_settings() {
+		// The shared admin handler verifies the action nonce before dispatching here.
+		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( empty( $_FILES['settings_backup']['tmp_name'] ) || ! is_uploaded_file( $_FILES['settings_backup']['tmp_name'] ) ) return false;
+		$contents = file_get_contents( $_FILES['settings_backup']['tmp_name'] );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$data = json_decode( (string) $contents, true );
+		if ( ! is_array( $data ) || 'wkss-japan-address-helper' !== ( isset( $data['plugin'] ) ? $data['plugin'] : '' ) || ! isset( $data['settings'] ) || ! is_array( $data['settings'] ) ) return false;
+		$defaults = self::default_settings();
+		$settings = array_intersect_key( $data['settings'], $defaults );
+		$settings = wp_parse_args( $settings, $defaults );
+		foreach ( array( 'enabled', 'enable_checkout', 'enable_cart', 'enable_account', 'auto_fill_addr1', 'address_check_require_number', 'address_check_postal_town', 'address_check_prefecture_match', 'address_check_city_match', 'debug' ) as $key ) {
+			$settings[ $key ] = 'yes' === $settings[ $key ] ? 'yes' : 'no';
+		}
+		$settings['overwrite'] = 'always' === $settings['overwrite'] ? 'always' : 'empty_only';
+		$settings['address_check_mode'] = in_array( $settings['address_check_mode'], array( 'off', 'warning', 'block' ), true ) ? $settings['address_check_mode'] : 'warning';
+		$settings['address_check_target'] = in_array( $settings['address_check_target'], array( 'billing', 'shipping', 'both' ), true ) ? $settings['address_check_target'] : 'both';
+		$settings['address_check_min_length'] = min( 20, absint( $settings['address_check_min_length'] ) );
+		$settings['address_check_warning_message'] = sanitize_textarea_field( $settings['address_check_warning_message'] );
+		$settings['address_check_block_message'] = sanitize_textarea_field( $settings['address_check_block_message'] );
+		return update_option( self::OPTION_SETTINGS, $settings ) || self::get_settings() === $settings;
+	}
+
+	private function complete_delete() {
+		global $wpdb;
+		$table = self::table_name();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Administrator-confirmed complete deletion of the plugin-owned table; the identifier is generated internally.
+		$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+		foreach ( array( self::OPTION_SETTINGS, self::OPTION_DATA_INFO, 'wkjpah_last_error', 'wkjpah_import_lock' ) as $option ) delete_option( $option );
+		delete_site_transient( 'wkjpah_update_consent' );
+		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+		deactivate_plugins( plugin_basename( __FILE__ ), true );
+		wp_safe_redirect( add_query_arg( 'wkjpah_complete_delete', '1', admin_url( 'plugins.php' ) ) );
+		exit;
+	}
+
+	private static function calculate_integrity() {
+		$manifest_file = __DIR__ . '/wkss-integrity.json';
+		if ( ! is_readable( $manifest_file ) ) return array( 'status' => 'unavailable', 'issues' => array( '整合性マニフェストがありません。' ) );
+		$manifest = json_decode( (string) file_get_contents( $manifest_file ), true );
+		if ( ! is_array( $manifest ) || empty( $manifest['files'] ) || ! is_array( $manifest['files'] ) ) return array( 'status' => 'unavailable', 'issues' => array( '整合性マニフェストを読み取れません。' ) );
+		$issues = array();
+		$known = array();
+		foreach ( $manifest['files'] as $relative => $expected ) {
+			$relative = ltrim( str_replace( '\\', '/', $relative ), '/' );
+			$known[] = $relative;
+			$path = __DIR__ . '/' . $relative;
+			if ( ! is_readable( $path ) ) { $issues[] = $relative . '：欠落'; continue; }
+			if ( ! hash_equals( strtolower( $expected ), strtolower( hash_file( 'sha256', $path ) ) ) ) $issues[] = $relative . '：hash不一致';
+		}
+		$iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( __DIR__, FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $iterator as $file ) {
+			if ( ! $file->isFile() ) continue;
+			$relative = ltrim( str_replace( '\\', '/', substr( $file->getPathname(), strlen( __DIR__ ) ) ), '/' );
+			if ( 'wkss-integrity.json' === $relative ) continue;
+			if ( ! in_array( $relative, $known, true ) ) $issues[] = $relative . '：未知のファイル';
+		}
+		return array( 'status' => empty( $issues ) ? 'verified' : 'mismatch', 'issues' => $issues );
+	}
+
+	private function verify_integrity() {
+		$result = self::calculate_integrity();
+		update_option( 'wkjpah_integrity_status', $result );
+		return $result;
 	}
 
 	private function download_and_import( $force = false ) {
@@ -400,12 +595,14 @@ final class WKSS_Japan_Address_Helper {
 		wp_delete_file( $tmp );
 		if ( is_wp_error( $unzipped ) ) {
 			update_option( 'wkjpah_last_error', $unzipped->get_error_message() );
+			$this->delete_dir( $work_dir );
 			return false;
 		}
 
 		$csv = $this->find_csv_file( $work_dir );
 		if ( ! $csv ) {
 			update_option( 'wkjpah_last_error', 'CSVファイルが見つかりませんでした。' );
+			$this->delete_dir( $work_dir );
 			return false;
 		}
 
@@ -697,7 +894,9 @@ final class WKSS_Japan_Address_Helper {
 			return false;
 		}
 
-		return $this->import_csv( $file_path, 'Manual upload: ' . sanitize_file_name( $file_name ) );
+		$result = $this->import_csv( $file_path, 'Manual upload: ' . sanitize_file_name( $file_name ) );
+		wp_delete_file( $file_path );
+		return $result;
 	}
 
 	private function find_csv_file( $dir ) {
@@ -733,6 +932,8 @@ final class WKSS_Japan_Address_Helper {
 		global $wpdb;
 		self::create_table();
 		$table = self::table_name();
+		$staging_table = $table . '_staging';
+		$old_table = $table . '_previous';
 
 		if ( ! is_readable( $csv_path ) ) {
 			update_option( 'wkjpah_last_error', 'CSVを開けませんでした。' );
@@ -746,11 +947,18 @@ final class WKSS_Japan_Address_Helper {
 			return false;
 		}
 
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is generated internally from $wpdb->prefix and a fixed suffix.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The plugin owns this table and intentionally replaces its complete dataset during an administrator-initiated import.
-		$wpdb->query( "DELETE FROM {$table}" );
-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		// Import into an isolated table. The live dataset is swapped only after the
+		// complete CSV has parsed and every row has been inserted successfully.
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- All identifiers are generated internally from the WordPress prefix and fixed plugin suffixes.
+		$wpdb->query( "DROP TABLE IF EXISTS {$staging_table}" );
+		$created = $wpdb->query( "CREATE TABLE {$staging_table} LIKE {$table}" );
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter
+		if ( false === $created ) {
+			update_option( 'wkjpah_last_error', '郵便番号データの作業用テーブルを作成できませんでした。既存データは保持されています。' );
+			return false;
+		}
 		$inserted = 0;
+		$failed = false;
 		$batch = array();
 		$batch_size = 300;
 
@@ -770,14 +978,47 @@ final class WKSS_Japan_Address_Helper {
 			}
 			$batch[] = $parsed;
 			if ( count( $batch ) >= $batch_size ) {
-				$inserted += $this->insert_batch( $batch );
+				$result = $this->insert_batch( $batch, $staging_table );
+				if ( false === $result ) {
+					$failed = true;
+					break;
+				}
+				$inserted += $result;
 				$batch = array();
 			}
 		}
 
-		if ( ! empty( $batch ) ) {
-			$inserted += $this->insert_batch( $batch );
+		if ( ! $failed && ! empty( $batch ) ) {
+			$result = $this->insert_batch( $batch, $staging_table );
+			if ( false === $result ) {
+				$failed = true;
+			} else {
+				$inserted += $result;
+			}
 		}
+
+		if ( $failed || $inserted < 1 ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Removes only the internally named staging table after a failed import.
+			$wpdb->query( "DROP TABLE IF EXISTS {$staging_table}" );
+			$detail = $this->import_db_error ? ' 詳細: ' . sanitize_text_field( $this->import_db_error ) : '';
+			update_option( 'wkjpah_last_error', $failed ? '郵便番号データの書き込みに失敗しました。既存データは保持されています。' . $detail : '有効な郵便番号データが見つかりませんでした。既存データは保持されています。' );
+			return false;
+		}
+
+		// RENAME TABLE is atomic in MySQL/MariaDB. A failed swap leaves the live
+		// table untouched and the staging table is removed below.
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Atomic replacement of plugin-owned tables with internally generated identifiers.
+		$wpdb->query( "DROP TABLE IF EXISTS {$old_table}" );
+		$swapped = $wpdb->query( "RENAME TABLE {$table} TO {$old_table}, {$staging_table} TO {$table}" );
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter
+		if ( false === $swapped ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Removes only the internally named staging table after a failed swap.
+			$wpdb->query( "DROP TABLE IF EXISTS {$staging_table}" );
+			update_option( 'wkjpah_last_error', '郵便番号データを切り替えられませんでした。既存データは保持されています。' );
+			return false;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Removes only the internally named previous table after a successful atomic swap.
+		$wpdb->query( "DROP TABLE IF EXISTS {$old_table}" );
 
 		update_option( self::OPTION_DATA_INFO, array(
 			'updated_at'      => current_time( 'mysql' ),
@@ -843,9 +1084,9 @@ final class WKSS_Japan_Address_Helper {
 		return trim( $town );
 	}
 
-	private function insert_batch( $rows ) {
+	private function insert_batch( $rows, $table = '' ) {
 		global $wpdb;
-		$table = self::table_name();
+		$table = $table ? (string) $table : self::table_name();
 		$inserted = 0;
 
 		foreach ( $rows as $r ) {
@@ -863,9 +1104,11 @@ final class WKSS_Japan_Address_Helper {
 				),
 				array( '%s', '%s', '%s', '%s', '%s', '%s', '%s' )
 			);
-			if ( false !== $result ) {
-				$inserted++;
+			if ( false === $result ) {
+				$this->import_db_error = (string) $wpdb->last_error;
+				return false;
 			}
+			$inserted++;
 		}
 
 		return $inserted;
@@ -908,6 +1151,7 @@ final class WKSS_Japan_Address_Helper {
 
 	public function render_admin_page() {
 		$settings = self::get_settings();
+		$commerce_active = class_exists( 'WooCommerce' ) || defined( 'WC_VERSION' );
 		$info = get_option( self::OPTION_DATA_INFO, array() );
 		$info = wp_parse_args( is_array( $info ) ? $info : array(), array( 'updated_at' => '', 'source' => '', 'rows' => 0 ) );
 		$notice = '';
@@ -915,16 +1159,22 @@ final class WKSS_Japan_Address_Helper {
 			$notice = sanitize_key( wp_unslash( $_GET['wkjpah_notice'] ) );
 		}
 		$last_error = get_option( 'wkjpah_last_error', '' );
-		$active_tab = ! empty( $_GET['wkjpah_tab'] ) ? sanitize_key( wp_unslash( $_GET['wkjpah_tab'] ) ) : 'basic';
-		$tabs = array(
-			'basic'         => '基本設定',
-			'address-check' => '住所不備チェック',
-			'data'          => '郵便番号データ',
-			'spec'          => '仕様メモ',
-			'wkss'          => 'WKSS連携',
-		);
+		$active_tab = ! empty( $_GET['wkjpah_tab'] ) ? sanitize_key( wp_unslash( $_GET['wkjpah_tab'] ) ) : ( $commerce_active ? 'basic' : 'data' );
+		$tabs = $commerce_active
+			? array(
+				'basic'         => '基本設定',
+				'address-check' => '住所不備チェック',
+				'data'          => '郵便番号データ',
+				'spec'          => '仕様メモ',
+				'wkss'          => 'WKSS連携',
+				'backup'        => 'バックアップ・保守',
+			)
+			: array(
+				'data'   => '郵便番号データ',
+				'backup' => 'バックアップ・保守',
+			);
 		if ( ! isset( $tabs[ $active_tab ] ) ) {
-			$active_tab = 'basic';
+			$active_tab = $commerce_active ? 'basic' : 'data';
 		}
 		$rows_label = ! empty( $info['rows'] ) ? number_format_i18n( intval( $info['rows'] ) ) . '件' : '未取り込み';
 		$check_mode_labels = array(
@@ -933,21 +1183,32 @@ final class WKSS_Japan_Address_Helper {
 			'block'   => '停止モード',
 		);
 		$check_mode_label = isset( $check_mode_labels[ $settings['address_check_mode'] ] ) ? $check_mode_labels[ $settings['address_check_mode'] ] : '警告モード';
+		$server_now       = current_datetime();
 		?>
+		<script>(function(){try{if(window.localStorage.getItem('wkss_ui_header_compact')==='1'){document.documentElement.classList.add('wkjpah-header-compact')}}catch(e){}}());</script>
 		<div class="wrap wkjpah-wrap wkjpah-detail-on">
-			<section class="wkjpah-hero" aria-label="WKSS Japan Address Helper overview">
+			<div id="wkjpah-compact-header" class="wkjpah-compact-header" aria-hidden="true">
+				<button type="button" class="wkjpah-header-toggle wkjpah-header-expand" aria-expanded="false" aria-controls="wkjpah-main-header" title="通常のヘッダーへ戻す"><span aria-hidden="true">▼</span><span>復元</span></button>
+				<strong class="wkjpah-compact-title">WKSS Japan Address Helper <span class="wkjpah-version-badge">v<?php echo esc_html( self::VERSION ); ?></span></strong>
+				<span class="wkjpah-compact-spacer" aria-hidden="true"></span>
+				<span class="wkjpah-server-clock" title="WordPress設定タイムゾーン（<?php echo esc_attr( wp_timezone_string() ); ?>）の日時"><span>サーバー日時</span> <time class="wkjpah-server-time" data-server-epoch="<?php echo esc_attr( $server_now->getTimestamp() ); ?>" data-server-offset="<?php echo esc_attr( $server_now->getOffset() ); ?>">取得中</time></span>
+				<label class="wkjpah-compact-detail" for="wkjpah-compact-detail-toggle"><span>説明表示</span><span class="wkjpah-switch"><input type="checkbox" id="wkjpah-compact-detail-toggle" aria-label="説明表示 詳細" checked><span class="wkjpah-switch-slider"></span></span><span class="wkjpah-compact-detail-state"><span class="wkjpah-detail-state-on">詳細</span><span class="wkjpah-detail-state-off">簡易</span></span></label>
+			</div>
+			<section id="wkjpah-main-header" class="wkjpah-hero" aria-label="WKSS Japan Address Helper overview">
 				<div class="wkjpah-hero-main">
-					<p class="wkjpah-suite-label">WKSS PLUGIN SUITE</p>
+					<div class="wkjpah-suite-heading"><button type="button" class="wkjpah-header-toggle wkjpah-header-collapse" aria-expanded="true" aria-controls="wkjpah-main-header" title="ヘッダーを最小化して作業領域を広げる"><span aria-hidden="true">▲</span><span>最小化</span></button><p class="wkjpah-suite-label">WKSS PLUGIN SUITE</p></div>
 					<div class="wkjpah-title-row">
 						<img class="wkjpah-suite-icon" src="<?php echo esc_url( plugins_url( 'assets/images/wkss-wjah-icon-128x128.png', __FILE__ ) ); ?>" alt="" width="48" height="48" aria-hidden="true">
-						<div><h1>WKSS Japan Address Helper</h1><p class="wkjpah-role">日本向け住所入力・郵便番号補完・住所整合性チェック</p></div>
+						<div><h1>WKSS Japan Address Helper</h1><p class="wkjpah-role"><?php echo esc_html( $commerce_active ? '日本向け住所入力・郵便番号補完・住所整合性チェック' : '日本郵便番号データ管理' ); ?></p></div>
 						<span class="wkjpah-version-badge">v<?php echo esc_html( self::VERSION ); ?></span>
 					</div>
-					<p class="wkjpah-lead wkjpah-detail-only">WooCommerceの日本向け住所入力を補助します。<br>郵便番号補完と住所不備チェックを、外部APIに依存しないローカルDB中心の設計で扱います。</p>
+					<?php if ( $commerce_active ) : ?><p class="wkjpah-lead wkjpah-detail-only">WooCommerceの日本向け住所入力を補助します。<br>郵便番号補完と住所不備チェックを、外部APIに依存しないローカルDB中心の設計で扱います。</p><?php else : ?><p class="wkjpah-lead wkjpah-detail-only">日本の郵便番号データをローカルDBとして管理します。</p><?php endif; ?>
 				</div>
 				<div class="wkjpah-hero-cards">
+					<?php if ( $commerce_active ) : ?>
 					<div class="wkjpah-status-card is-ok"><span>運用状態</span><strong><span aria-hidden="true">●</span> ローカルDB補完</strong><small class="wkjpah-detail-only">お客様が住所を入力するときは外部APIへ問い合わせず、このサイト内の郵便番号DBを使います。</small><small class="wkjpah-compact-only">通常補完は外部通信なし</small></div>
 					<div class="wkjpah-status-card <?php echo 'off' === $settings['address_check_mode'] ? 'is-muted' : ( 'block' === $settings['address_check_mode'] ? 'is-warning' : 'is-caution' ); ?>"><span>住所確認</span><strong><span aria-hidden="true">●</span> <?php echo esc_html( $check_mode_label ); ?></strong><small class="wkjpah-detail-only">郵便番号との不一致や番地不足の可能性を注文時に確認します。</small><small class="wkjpah-compact-only">対象：<?php echo esc_html( $settings['address_check_target'] ); ?></small></div>
+					<?php endif; ?>
 					<div class="wkjpah-status-card <?php echo ! empty( $info['rows'] ) ? 'is-ok' : 'is-caution'; ?>"><span>郵便番号DB</span><strong><span aria-hidden="true">●</span> <?php echo esc_html( $rows_label ); ?></strong><small class="wkjpah-detail-only">ローカルDBの登録状態です。未取り込みの場合は住所補完を利用できません。</small><small class="wkjpah-compact-only">更新：<?php echo esc_html( $info['updated_at'] ? $info['updated_at'] : '未実施' ); ?></small></div>
 					<div class="wkjpah-status-card wkjpah-display-card">
 						<div class="wkjpah-toggle-row">
@@ -961,7 +1222,7 @@ final class WKSS_Japan_Address_Helper {
 			</section>
 
 			<?php if ( $notice ) : ?>
-				<div class="notice <?php echo in_array( $notice, array( 'import_failed' ), true ) ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p>
+				<div class="notice <?php echo in_array( $notice, array( 'import_failed', 'restore_failed', 'delete_confirmation_failed' ), true ) ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p>
 				<?php
 				$messages = array(
 					'settings_saved' => '設定を保存しました。',
@@ -969,6 +1230,11 @@ final class WKSS_Japan_Address_Helper {
 					'import_skipped'  => '郵便番号データはすでに最新のため、再取り込みをスキップしました。',
 					'import_failed'   => '郵便番号データの取り込みに失敗しました。' . ( $last_error ? ' エラー: ' . $last_error : '' ),
 					'data_cleared'    => '郵便番号データを削除しました。',
+					'restore_success' => '設定バックアップを復元しました。',
+					'restore_failed'  => '設定バックアップを復元できませんでした。ファイル内容を確認してください。',
+					'reset_success'   => '設定を初期値へ戻しました。郵便番号データは保持されています。',
+					'update_allowed'  => '次のWJAH更新を15分間だけ許可しました。',
+					'delete_confirmation_failed' => '完全削除の確認文が一致しません。データは削除されていません。',
 				);
 				echo esc_html( isset( $messages[ $notice ] ) ? $messages[ $notice ] : $notice );
 				?>
@@ -983,21 +1249,24 @@ final class WKSS_Japan_Address_Helper {
 					<?php if ( 'data' === $active_tab ) : ?>ローカル郵便番号DBの状態確認と更新を行います。<?php endif; ?>
 					<?php if ( 'spec' === $active_tab ) : ?>WJAHの担当範囲と安全方針を確認します。<?php endif; ?>
 					<?php if ( 'wkss' === $active_tab ) : ?>関連するWKSSプラグインの役割を確認します。<?php endif; ?>
+					<?php if ( 'backup' === $active_tab ) : ?>設定の書き出し・復元・初期化、整合性確認、完全削除を行います。<?php endif; ?>
 				</div>
 			</div>
 			<nav class="wkjpah-tabs" aria-label="WKSS Japan Address Helper settings tabs">
 				<?php foreach ( $tabs as $tab_key => $tab_label ) : ?>
-					<a class="wkjpah-tab <?php echo $active_tab === $tab_key ? 'is-active' : ''; ?>" <?php echo $active_tab === $tab_key ? 'aria-current="page"' : ''; ?> href="<?php echo esc_url( add_query_arg( array( 'page' => 'wkss-japan-address-helper', 'wkjpah_tab' => $tab_key ), admin_url( 'admin.php' ) ) ); ?>"><?php echo esc_html( $tab_label ); ?></a>
+					<a class="wkjpah-tab <?php echo $active_tab === $tab_key ? 'is-active' : ''; ?>" <?php echo $active_tab === $tab_key ? 'aria-current="page"' : ''; ?> href="<?php echo esc_url( $this->admin_page_url( array( 'wkjpah_tab' => $tab_key ) ) ); ?>"><?php echo esc_html( $tab_label ); ?></a>
 				<?php endforeach; ?>
 			</nav>
 
 			<div class="wkjpah-summary-strip">
+				<?php if ( $commerce_active ) : ?>
 				<div class="<?php echo 'yes' === $settings['enabled'] ? 'is-ok' : 'is-muted'; ?>"><span>住所補完</span><strong><span aria-hidden="true">●</span> <?php echo 'yes' === $settings['enabled'] ? '有効' : '無効'; ?></strong></div>
 				<div class="<?php echo 'off' === $settings['address_check_mode'] ? 'is-muted' : ( 'block' === $settings['address_check_mode'] ? 'is-warning' : 'is-caution' ); ?>"><span>住所不備チェック</span><strong><span aria-hidden="true">●</span> <?php echo esc_html( $check_mode_label ); ?></strong></div>
+				<?php endif; ?>
 				<div class="<?php echo ! empty( $info['rows'] ) ? 'is-ok' : 'is-caution'; ?>"><span>郵便番号DB</span><strong><span aria-hidden="true">●</span> <?php echo esc_html( $rows_label ); ?></strong></div>
 			</div>
 
-			<?php if ( 'basic' === $active_tab ) : ?>
+			<?php if ( $commerce_active && 'basic' === $active_tab ) : ?>
 				<div class="wkjpah-card wkjpah-wide">
 					<h2>基本設定</h2>
 					<p class="description wkjpah-detail-only">住所補完をどの画面で利用するかを設定します。<br>まず「住所補完を有効にする」をONにすると、下で選んだ画面に郵便番号補完が反映されます。OFFの場合、このプラグインの住所補完は動作しません。通常の住所補完では外部通信を行いません。</p>
@@ -1041,7 +1310,7 @@ final class WKSS_Japan_Address_Helper {
 				</div>
 			<?php endif; ?>
 
-			<?php if ( 'address-check' === $active_tab ) : ?>
+			<?php if ( $commerce_active && 'address-check' === $active_tab ) : ?>
 				<div class="wkjpah-card wkjpah-wide">
 					<h2>住所不備チェック</h2>
 					<p class="description wkjpah-detail-only">チェックアウト時に、郵便番号と都道府県・市区町村の不一致や、番地以降が未入力の可能性がある住所を警告または停止します。<br>日本住所には例外があるため、最初は警告モードでの検証をおすすめします。<br>住所を勝手に補正・保存する機能ではありません。お客様へ確認を促すための安全補助です。</p>
@@ -1108,21 +1377,26 @@ final class WKSS_Japan_Address_Helper {
 						<tr><th>ソース</th><td><?php echo wp_kses_post( $this->format_source_for_display( $info['source'] ) ); ?></td></tr>
 						</tbody>
 					</table>
-					<form method="post" class="wkjpah-action-form wkjpah-download-form">
+					<div class="notice notice-info inline wkjpah-import-notice" role="note">
+						<p><strong>取り込みには時間がかかる場合があります。</strong><br>サーバー環境や通信状況により、完了まで数分かかることがあります。完了またはエラーのメッセージが表示されるまで、この画面を閉じたり再読み込みしたりせず、そのままお待ちください。</p>
+					</div>
+					<form method="post" class="wkjpah-action-form wkjpah-download-form wkjpah-import-form">
 						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
 						<input type="hidden" name="wkjpah_action" value="download_import">
 						<input type="hidden" name="wkjpah_tab" value="data">
 						<button class="button button-primary">日本郵便CSVを確認して必要時のみ更新</button>
 						<button class="button" name="force_import" value="1">強制再取り込み</button>
 						<p class="description wkjpah-detail-only">同じデータの場合は再取り込みをスキップします。</p>
+						<p class="wkjpah-import-state" role="status" aria-live="polite"></p>
 					</form>
-					<form method="post" enctype="multipart/form-data" class="wkjpah-action-form">
+					<form method="post" enctype="multipart/form-data" class="wkjpah-action-form wkjpah-import-form">
 						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
 						<input type="hidden" name="wkjpah_action" value="upload_import">
 						<input type="hidden" name="wkjpah_tab" value="data">
 						<input type="file" name="zipcode_csv" accept=".csv">
 						<button class="button">CSVを手動取り込み</button>
 						<p class="description wkjpah-detail-only">サーバーから日本郵便へ接続できない場合用です。UTF-8形式CSVまたは旧KEN_ALL.CSVに対応します。</p>
+						<p class="wkjpah-import-state" role="status" aria-live="polite"></p>
 					</form>
 					<section class="wkjpah-danger-zone" aria-labelledby="wkjpah-danger-title">
 						<h3 id="wkjpah-danger-title"><span aria-hidden="true">⚠</span> 高影響操作</h3>
@@ -1137,7 +1411,7 @@ final class WKSS_Japan_Address_Helper {
 				</div>
 			<?php endif; ?>
 
-			<?php if ( 'wkss' === $active_tab ) : ?>
+			<?php if ( $commerce_active && 'wkss' === $active_tab ) : ?>
 				<div class="wkjpah-card wkjpah-wide wkjpah-integration-page">
 					<h2>WKSS連携</h2>
 					<p>WJAHは単体で利用できます。次のプラグインを導入すると、住所入力後の業務をそれぞれの専門機能で補助できます。</p>
@@ -1150,7 +1424,7 @@ final class WKSS_Japan_Address_Helper {
 				</div>
 			<?php endif; ?>
 
-			<?php if ( 'spec' === $active_tab ) : ?>
+			<?php if ( $commerce_active && 'spec' === $active_tab ) : ?>
 				<div class="wkjpah-card wkjpah-wide">
 					<h2>仕様メモ</h2>
 					<ul>
@@ -1160,6 +1434,56 @@ final class WKSS_Japan_Address_Helper {
 						<li>郵便番号DBが未取り込みの場合、補完は実行されません。まず「郵便番号データ」タブで更新してください。</li>
 						<li>住所不備チェックは完全な住所判定ではありません。発送できない住所を減らすための補助機能です。</li>
 					</ul>
+				</div>
+			<?php endif; ?>
+
+			<?php if ( 'backup' === $active_tab ) : ?>
+				<?php $integrity = $this->verify_integrity(); ?>
+				<div class="wkjpah-card wkjpah-wide">
+					<h2>バックアップ・保守</h2>
+					<h3>設定の書き出し・復元</h3>
+					<p><?php echo esc_html( $commerce_active ? '住所補完と住所不備チェックの設定をJSON形式で保存します。郵便番号DB本体は含みません。' : 'プラグイン設定をJSON形式で保存します。郵便番号DB本体は含みません。' ); ?></p>
+					<form method="post" class="wkjpah-action-form">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="export_settings">
+						<input type="hidden" name="wkjpah_tab" value="backup">
+						<button class="button button-primary">設定を書き出す</button>
+					</form>
+					<form method="post" enctype="multipart/form-data" class="wkjpah-action-form">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="restore_settings">
+						<input type="hidden" name="wkjpah_tab" value="backup">
+						<input type="file" name="settings_backup" accept="application/json,.json" required>
+						<button class="button">設定を復元する</button>
+					</form>
+
+					<h3>整合性確認・更新保護</h3>
+					<p><strong>現在の状態：</strong><?php echo esc_html( 'verified' === $integrity['status'] ? '確認済み' : ( 'mismatch' === $integrity['status'] ? '差分あり' : '確認不能' ) ); ?></p>
+					<?php if ( ! empty( $integrity['issues'] ) ) : ?><ul><?php foreach ( $integrity['issues'] as $issue ) : ?><li><?php echo esc_html( $issue ); ?></li><?php endforeach; ?></ul><?php endif; ?>
+					<form method="post" class="wkjpah-action-form" onsubmit="return confirm('次のWJAH更新を15分間許可します。更新元とバックアップを確認しましたか？');">
+						<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+						<input type="hidden" name="wkjpah_action" value="allow_update">
+						<input type="hidden" name="wkjpah_tab" value="backup">
+						<button class="button">次の公式更新を許可する</button>
+					</form>
+
+					<section class="wkjpah-danger-zone" aria-labelledby="wkjpah-maintenance-danger-title">
+						<h3 id="wkjpah-maintenance-danger-title"><span aria-hidden="true">⚠</span> 初期化・完全削除</h3>
+						<form method="post" class="wkjpah-action-form" onsubmit="return confirm('設定を初期値へ戻します。郵便番号DBは保持されます。よろしいですか？');">
+							<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+							<input type="hidden" name="wkjpah_action" value="reset_settings">
+							<input type="hidden" name="wkjpah_tab" value="backup">
+							<button class="button">設定を初期化</button>
+						</form>
+						<p>完全削除では、WJAH設定、郵便番号DB、更新情報、一時ロックを削除し、プラグインを停止します。プラグインファイル自体はWordPressのプラグイン画面に残ります。</p>
+						<form method="post" class="wkjpah-action-form" onsubmit="return confirm('WJAHの保存データを完全削除して停止します。この操作は元に戻せません。よろしいですか？');">
+							<?php wp_nonce_field( 'wkjpah_admin_action' ); ?>
+							<input type="hidden" name="wkjpah_action" value="complete_delete">
+							<input type="hidden" name="wkjpah_tab" value="backup">
+							<label>確認のため「WJAHのデータを完全削除」と入力してください。<input type="text" name="complete_delete_confirmation" autocomplete="off" required></label>
+							<button class="button button-link-delete">保存データを完全削除して停止</button>
+						</form>
+					</section>
 				</div>
 			<?php endif; ?>
 		</div>

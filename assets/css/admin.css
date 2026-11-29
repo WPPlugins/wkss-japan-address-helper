@@ -151,4 +151,129 @@
 .wkjpah-header-compact .wkjpah-wrap .wkjpah-compact-header{display:flex}
 @media(max-width:782px){.wkjpah-compact-header{flex-wrap:wrap;gap:8px 12px}.wkjpah-compact-spacer{display:none}.wkjpah-server-clock{margin-left:auto}.wkjpah-compact-detail{margin-left:auto}}
 
+/* v1.1.35: WKSS three-level guidance UI. */
+.wkjpah-guidance-title{display:block;margin-bottom:8px;color:#334155;font-size:12px;font-weight:700}
+.wkjpah-guidance-switch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid #8c8f94;border-radius:4px;overflow:hidden;background:#fff}
+.wkjpah-guidance-button{min-width:0;margin:0;padding:7px 6px;border:0;border-right:1px solid #c3c4c7;background:#fff;color:#1d2327;font-size:12px;line-height:1.35;cursor:pointer}
+.wkjpah-guidance-button:last-child{border-right:0}
+.wkjpah-guidance-button:hover{background:#f0f6fc}
+.wkjpah-guidance-button.is-active{background:#2271b1;color:#fff;font-weight:700}
+.wkjpah-guidance-button:focus-visible,.wkjpah-guidance-select:focus-visible{position:relative;z-index:1;outline:3px solid #2271b1;outline-offset:2px}
+.wkjpah-guidance-summary{display:block;margin-top:8px;color:#50575e;line-height:1.45}
+.wkjpah-compact-guidance{display:flex;align-items:center;gap:8px;color:#334155;font-size:12px;font-weight:600;white-space:nowrap}
+.wkjpah-guidance-select{max-width:132px}
+.wkjpah-guidance-panel{margin-top:14px;padding:18px 20px;border:1px solid #c3d9eb;border-radius:14px;background:#f8fbfe;box-sizing:border-box;overflow-wrap:anywhere}
+.wkjpah-guidance-head h2{margin:2px 0 6px;font-size:18px;color:#1d2327}
+.wkjpah-guidance-head p{margin:0;color:#50575e;line-height:1.6}
+.wkjpah-guidance-eyebrow{color:#135e96;font-size:11px;font-weight:800;letter-spacing:.04em}
+.wkjpah-guidance-state-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.wkjpah-guidance-state{display:flex;gap:10px;min-width:0;padding:12px;border:1px solid #c3c4c7;border-radius:10px;background:#fff;box-sizing:border-box}
+.wkjpah-guidance-state-mark{flex:0 0 auto;color:#646970}
+.wkjpah-guidance-state>div{min-width:0}
+.wkjpah-guidance-state-label,.wkjpah-guidance-state strong,.wkjpah-guidance-state small{display:block}
+.wkjpah-guidance-state-label{color:#646970;font-size:11px;font-weight:700}
+.wkjpah-guidance-state strong{margin-top:3px;color:#1d2327;line-height:1.4}
+.wkjpah-guidance-state small{margin-top:4px;color:#50575e;line-height:1.45}
+.wkjpah-guidance-state.is-success{border-color:#9acba8}.wkjpah-guidance-state.is-success .wkjpah-guidance-state-mark{color:#16833b}
+.wkjpah-guidance-state.is-info{border-color:#9ec5e5}.wkjpah-guidance-state.is-info .wkjpah-guidance-state-mark{color:#2271b1}
+.wkjpah-guidance-state.is-warning{border-color:#d9bd68}.wkjpah-guidance-state.is-warning .wkjpah-guidance-state-mark{color:#996800}
+.wkjpah-guidance-state.is-neutral{border-color:#c3c4c7}.wkjpah-guidance-state.is-neutral .wkjpah-guidance-state-mark{color:#646970}
+.wkjpah-guidance-body{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:end;margin-top:16px;padding-top:14px;border-top:1px solid #dcdcde}
+.wkjpah-guidance-steps h3{margin:0 0 7px;font-size:14px}
+.wkjpah-guidance-steps ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0;padding-left:20px}
+.wkjpah-guidance-steps li{margin:0;line-height:1.45}
+.wkjpah-guidance-standard .wkjpah-guidance-body{display:none}
+.wkjpah-guidance-compact .wkjpah-guidance-panel{display:none}
+@media(max-width:1024px){.wkjpah-guidance-state-grid{grid-template-columns:1fr}.wkjpah-guidance-body{grid-template-columns:1fr}.wkjpah-guidance-steps ol{grid-template-columns:1fr}}
+@media(max-width:782px){.wkjpah-guidance-switch{grid-template-columns:1fr}.wkjpah-guidance-button{min-height:44px;border-right:0;border-bottom:1px solid #c3c4c7}.wkjpah-guidance-button:last-child{border-bottom:0}.wkjpah-guidance-panel{padding:15px}.wkjpah-compact-guidance{margin-left:auto;white-space:normal}.wkjpah-guidance-select{max-width:100%;min-height:44px}}
+@media(max-width:782px){.wkjpah-hero-main,.wkjpah-title-row,.wkjpah-title-row>div,.wkjpah-guidance-panel,.wkjpah-guidance-head,.wkjpah-guidance-state>div{min-width:0}.wkjpah-title-row h1{max-width:100%;overflow-wrap:anywhere;word-break:break-word}.wkjpah-hero,.wkjpah-guidance-panel,.wkjpah-card{max-width:100%;box-sizing:border-box}.wkjpah-tabs{max-width:100%;box-sizing:border-box}}
+
+/* v1.1.37: full-width WordPress admin layout with scoped responsive guards. */
+.wkjpah-wrap{width:auto;max-width:none;box-sizing:border-box}
+.wkjpah-wrap *{box-sizing:border-box}
+.wkjpah-hero,.wkjpah-hero-main,.wkjpah-hero-cards,.wkjpah-status-card,.wkjpah-menu-head,.wkjpah-tabs,.wkjpah-card,.wkjpah-main-toggle-card,.wkjpah-field-grid,.wkjpah-field,.wkjpah-toggle,.wkjpah-integration-grid,.wkjpah-integration-grid article,.wkjpah-guidance-panel,.wkjpah-guidance-head,.wkjpah-guidance-state-grid,.wkjpah-guidance-state,.wkjpah-guidance-body,.wkjpah-guidance-steps,.wkjpah-compact-header{min-width:0}
+.wkjpah-field-grid{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
+.wkjpah-integration-grid{grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))}
+.wkjpah-guidance-state-grid{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+.wkjpah-guidance-steps ol{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+.wkjpah-wrap input[type="text"],.wkjpah-wrap input[type="email"],.wkjpah-wrap input[type="url"],.wkjpah-wrap input[type="file"],.wkjpah-wrap select,.wkjpah-wrap textarea{max-width:100%}
+.wkjpah-field select{width:min(100%,360px);min-width:0}
+.wkjpah-field textarea{width:min(100%,680px)}
+.wkjpah-field input[type="number"]{width:120px;max-width:100%}
+.wkjpah-guidance-select{width:auto;max-width:132px}
+.wkjpah-card>.description,.wkjpah-guidance-head p,.wkjpah-integration-page>p,.wkjpah-card>ul{max-width:88ch}
+.wkjpah-source-url,.wkjpah-tab-note,.wkjpah-status-card,.wkjpah-card,.wkjpah-card p,.wkjpah-card li,.wkjpah-integration-grid p,.wkjpah-guidance-panel,.wkjpah-guidance-state,.wkjpah-import-state,.wkjpah-danger-zone,.wkjpah-wrap .notice p{overflow-wrap:anywhere;word-break:break-word}
+.wkjpah-wrap .button{max-width:100%;white-space:normal}
+.wkjpah-table-scroll{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.wkjpah-table-scroll:focus-visible{outline:3px solid #2271b1;outline-offset:2px}
+.wkjpah-data-table{width:100%;min-width:420px}
+.wkjpah-tabs{max-width:100%}
+.wkjpah-compact-title{min-width:0;overflow-wrap:anywhere;word-break:break-word}
+@media(max-width:1100px){.wkjpah-compact-header{flex-wrap:wrap}.wkjpah-compact-title{flex:1 1 360px}.wkjpah-compact-guidance{margin-left:auto}}
+@media(max-width:782px){.wkjpah-wrap{width:auto;margin-right:10px}.wkjpah-main-toggle-card{max-width:100%}.wkjpah-tabs{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}.wkjpah-field-grid,.wkjpah-integration-grid,.wkjpah-guidance-state-grid,.wkjpah-guidance-steps ol{grid-template-columns:minmax(0,1fr)}.wkjpah-wrap input[type="file"]{width:100%}.wkjpah-compact-title{flex-basis:100%}.wkjpah-server-clock,.wkjpah-compact-guidance{margin-left:0}.wkjpah-action-form .button{width:auto}}
+@media(max-width:480px){.wkjpah-wrap{margin-left:0;margin-right:8px}.wkjpah-hero,.wkjpah-card,.wkjpah-guidance-panel{padding-left:14px;padding-right:14px}.wkjpah-title-row{align-items:flex-start}.wkjpah-title-row h1{font-size:22px}.wkjpah-version-badge{margin-top:0}.wkjpah-data-table{min-width:360px}.wkjpah-data-table th{width:110px}.wkjpah-action-form .button{max-width:100%}}
+@media(max-width:360px){.wkjpah-guidance-switch{grid-template-columns:1fr}.wkjpah-hero,.wkjpah-card,.wkjpah-guidance-panel{padding-left:12px;padding-right:12px}.wkjpah-data-table{min-width:340px}}
+
+/* v1.2.0: scoped diagnostics UI. */
+.wkjpah-diagnostic-form{max-width:980px}
+.wkjpah-diagnostic-address{grid-column:1/-1}
+.wkjpah-diagnostic-result{margin-top:16px}
+.wkjpah-diagnostic-result ul{margin-left:22px;list-style:disc}
+.wkjpah-operation-log{width:100%;min-width:760px}
+.wkjpah-operation-log th:first-child{width:150px}
+.wkjpah-operation-log th:nth-child(3){width:80px}
+.wkjpah-operation-log th:nth-child(4){width:150px}
+@media(max-width:782px){.wkjpah-diagnostic-address{grid-column:auto}}
+.wkjpah-test-presets{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
+.wkjpah-test-presets>span{font-weight:600;margin-right:4px}
+.wkjpah-freshness-notice{margin:12px 0 16px}
+@media(max-width:480px){.wkjpah-test-presets{align-items:stretch;flex-direction:column}.wkjpah-test-presets .button{width:100%}}
+
+/* v1.3.2: WKSS standard form rows. Scoped to confirmed label/control fields only. */
+.wkjpah-standard-form .wkjpah-standard-row{display:grid;grid-template-columns:200px minmax(0,240px);align-items:center;column-gap:16px;min-height:48px;margin:0;padding:6px 0;border-bottom:1px solid #e2e4e7;font-size:14px;font-weight:700;line-height:1.4}
+.wkjpah-standard-form .wkjpah-standard-row>input[type="text"],.wkjpah-standard-form .wkjpah-standard-row>input[type="number"],.wkjpah-standard-form .wkjpah-standard-row>select{display:block;width:240px;height:36px;min-height:36px;max-width:100%;margin:0;box-sizing:border-box;font-weight:400;text-align:left}
+.wkjpah-standard-form .wkjpah-standard-row-with-help>.description{grid-column:2;margin:4px 0 0;font-weight:400}
+.wkjpah-standard-form .wkjpah-standard-form-actions{margin-left:216px}
+.wkjpah-diagnostic-form.wkjpah-standard-form .wkjpah-field-grid{display:block;max-width:none}
+@media(max-width:782px){.wkjpah-standard-form .wkjpah-standard-row{grid-template-columns:minmax(0,1fr);row-gap:4px;min-height:0}.wkjpah-standard-form .wkjpah-standard-row>input[type="text"],.wkjpah-standard-form .wkjpah-standard-row>input[type="number"],.wkjpah-standard-form .wkjpah-standard-row>select{grid-column:1;width:min(240px,100%)}.wkjpah-standard-form .wkjpah-standard-row-with-help>.description{grid-column:1}.wkjpah-standard-form .wkjpah-standard-form-actions{margin-left:0}}
+
+/* v1.3.3: visible postal-data diagnosis result. */
+.wkjpah-data-diagnosis{margin:16px 0;padding:14px 16px}
+.wkjpah-data-diagnosis h3{margin:0 0 8px;font-size:16px}
+.wkjpah-data-diagnosis p{margin:7px 0}
+.wkjpah-data-diagnosis ul{margin:7px 0 7px 1.4em}
+.wkjpah-data-diagnosis .wkjpah-action-form{margin-top:12px;padding-top:12px}
+
+/* v1.3.4: one checkbox option per row in Basic settings. */
+.wkjpah-checkbox-list{display:block;width:100%;max-width:760px;margin:4px 0 10px}
+.wkjpah-checkbox-list .wkjpah-toggle{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:start;column-gap:10px;min-height:44px;margin:0;padding:11px 0;border-bottom:1px solid #e2e4e7;line-height:1.5}
+.wkjpah-checkbox-list .wkjpah-toggle:first-child{border-top:1px solid #e2e4e7}
+.wkjpah-checkbox-list .wkjpah-toggle input[type="checkbox"]{grid-column:1;margin:2px 0 0}
+.wkjpah-checkbox-list .wkjpah-toggle>span{grid-column:2;min-width:0}
+.wkjpah-checkbox-list .wkjpah-toggle>small{grid-column:2;margin:4px 0 0;color:#64748b;font-weight:400;line-height:1.6}
+@media(max-width:782px){.wkjpah-checkbox-list{max-width:100%}.wkjpah-checkbox-list .wkjpah-toggle{min-height:44px;padding:10px 0}}
+
+/* v1.3.6: contextual instructions shown only in Guided mode. */
+.wkjpah-guide-only{display:none}
+.wkjpah-guidance-guide .wkjpah-guide-only{display:block}
+.wkjpah-context-help{max-width:88ch;margin:12px 0 16px;color:#1d2327;box-sizing:border-box;overflow-wrap:anywhere}
+.wkjpah-context-help-toggle{display:inline-flex;align-items:center;gap:4px;margin:0;padding:2px 10px;border:1px solid #2271b1;border-radius:999px;background:#fff;color:#135e96;font-family:inherit;font-size:12px;font-weight:700;line-height:1.5;cursor:pointer}
+.wkjpah-context-help-toggle::before{content:"?";font-weight:700}
+.wkjpah-context-help-toggle:hover{border-color:#135e96;background:#f0f6fc;color:#0a4b78}
+.wkjpah-context-help-toggle[aria-expanded="true"]{border-color:#2271b1;background:#2271b1;color:#fff}
+.wkjpah-context-help-toggle:focus-visible{outline:3px solid #72aee6;outline-offset:2px}
+.wkjpah-context-help-body{margin-top:6px;padding:12px 14px;border-left:3px solid #2271b1;background:#f0f6fc;color:#1d2327;box-sizing:border-box}
+.wkjpah-context-help-body[hidden]{display:none}
+.wkjpah-context-help p{margin:5px 0;line-height:1.7}
+.wkjpah-context-help ul,.wkjpah-context-help ol{margin:6px 0 4px 1.4em;padding:0}
+.wkjpah-context-help li{margin:4px 0;line-height:1.65}
+@media(max-width:782px){.wkjpah-context-help{max-width:100%}.wkjpah-context-help-body{padding:11px 12px}}
+
+/* v1.3.7: keep recommended steps in reading order from top to bottom. */
+.wkjpah-guidance-steps ol{grid-template-columns:minmax(0,1fr);gap:7px}
+.wkjpah-guidance-steps li{padding-left:2px}
+
+/* v1.3.9: keep the guidance body in one reading column. */
+.wkjpah-guidance-body{grid-template-columns:minmax(0,1fr);align-items:start;gap:12px}
+
 

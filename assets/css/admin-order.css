@@ -1,0 +1,6 @@
+.wkjpah-admin-order-status{display:block;margin-top:5px;color:#50575e;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.wkjpah-admin-order-status.is-success{color:#006504}
+.wkjpah-admin-order-status.is-warning{color:#8a4b00}
+.wkjpah-admin-order-status.is-loading{color:#135e96}
+.wkjpah-admin-order-status.is-neutral{color:#50575e}
+@media(max-width:782px){.wkjpah-admin-order-status{font-size:13px}}

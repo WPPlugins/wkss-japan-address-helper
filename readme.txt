@@ -4,7 +4,7 @@ Tags: woocommerce, japan, address, postcode, zipcode
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.34
+Stable tag: 1.4.2
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,11 +16,13 @@ WKSS Japan Address Helperは、日本のWooCommerceストア向けに、郵便�
 
 通常のお客様による住所検索では、AjaxZip3や外部の住所検索APIを使用しません。WordPress内に保存されたローカル郵便番号データベースを検索します。
 
-日本郵便へ接続するのは、管理者が設定画面から郵便番号データベースの更新を手動実行した場合だけです。
+管理者が郵便番号データベースの更新を手動実行すると、既定ではWKSSの配信データを優先し、取得または検証ができない場合は日本郵便から取得します。
 
 = 主な機能 =
 
 * WooCommerceの購入手続き、カート、マイアカウントの住所フォームに対応します。
+* WooCommerce管理画面の注文作成・編集（HPOSと従来の注文画面）で、郵便番号から住所入力を補助します。
+* 管理者向けに住所チェックの試行、郵便番号データの診断、操作履歴、診断JSONの書き出しを提供します。
 * WooCommerce Blocksの購入手続き・カート住所フィールド更新に対応します。
 * 郵便番号から都道府県・市区町村・町域の入力を補助します。
 * 通常の住所検索にはローカル郵便番号データベースを使用します。
@@ -36,6 +38,16 @@ WKSS Japan Address Helperは、日本のWooCommerceストア向けに、郵便�
 * 設定画面にプラグインのバージョンを表示します。
 
 == External Services ==
+
+= WKSS郵便番号データ配信 =
+
+管理者が設定画面で郵便番号データベースの更新を手動実行したとき、WordPressサーバーは既定で CustomBox 上のWKSS配信先にHTTPSで接続します。配信マニフェストと圧縮された郵便番号データを取得し、整合性を検証してからローカルデータベースを更新します。取得・検証に失敗した場合は日本郵便に切り替えます。
+
+* 既定の接続先: https://custombox.wakaiss.com/wkss-shipping-rate-publisher/postal/manifest.json
+* 通信内容: データ取得リクエストと、プラグイン名・バージョンを含むUser-Agent。配信先には通信元IPアドレスが伝わります。お客様が入力した郵便番号、住所、注文情報はこのリクエストに含まれません。
+* プライバシーポリシー（WJAH欄）: https://custombox.wakaiss.com/?page_id=213#toc12
+
+= 日本郵便（代替の取得先） =
 
 このプラグインは、管理者が設定画面で郵便番号データベースの更新ボタンを押した場合だけ、日本郵便から郵便番号CSVを取得できます。
 
@@ -114,6 +126,147 @@ WJAHの設定とローカル郵便番号データベースを完全に削除す�
 「バックアップ・保守」タブでは、WJAH設定をJSON形式で書き出し・復元したり、初期値へ戻したりできます。容量の大きいローカル郵便番号データベースは設定バックアップに含まれず、日本郵便から再取得できます。
 
 == Changelog ==
+
+= 1.4.2 =
+
+* Checkout Blocksで郵便番号を切り替えた際、遅れて完了した古い住所更新で直前の郵便番号と住所が復元される競合を修正しました。
+* 新しい郵便番号の入力開始時に旧結果の再同期を無効化し、最新の補完結果だけを再同期するようにしました。
+
+= 1.4.1 =
+
+* WSRのgzip・CSV検証で使用する一時ファイルのストリーム処理について、Plugin Check向けに説明を追記しました。
+
+= 1.4.0 =
+
+* 郵便番号データの更新時にWKSS配信を優先し、利用できない場合は日本郵便から取得するようにしました。
+* 新しいデータの整合性、構造、件数、都道府県、サンプル検索、切り替え前後の診断を行い、検証に失敗した場合は従来のデータベースを保持します。
+* 設定画面に利用したデータ取得先と、日本郵便に切り替えた場合の理由を表示します。
+
+以下は候補ZIPに収録された過去の変更履歴です（1.3.11〜1.2.0は原文）。
+
+= 1.3.11 =
+* Replaced the internal address-check target value in the compact status summary with its user-facing Japanese label.
+
+= 1.3.10 =
+* Removed the misleading cross-tab next-action button from the top Guided-mode panel.
+* Kept the panel focused on the current screen; administrators continue to change screens through the visible tab navigation.
+* Did not change settings, address behavior, postal-data operations, or tab destinations.
+
+= 1.3.9 =
+* Moved the Guided-mode next action below the recommended steps instead of placing it at the far right on wide screens.
+* Kept the action separate and left-aligned while preserving its destination and button role.
+
+= 1.3.8 =
+* Replaced generic Guided-mode headings with context-specific labels such as settings points, selection result, diagnosis details, confirmation steps, and update steps.
+* Changed wording only; guidance content, settings, and business behavior remain unchanged.
+
+= 1.3.7 =
+* Arranged the Guided-mode recommended steps vertically in numbered reading order on every administrator tab.
+* Kept the separate next-action area, guidance content, settings, and business behavior unchanged.
+
+= 1.3.6 =
+* Expanded Guided mode with contextual instructions beside the relevant controls on every administrator tab.
+* Added plain-language explanations of what to enter, what each action changes, recommended starting choices, and which actions do not modify data.
+* Kept Standard mode concise and Compact mode operation-focused; warnings, errors, results, and required confirmations remain visible in every mode.
+* Did not change address processing, postal-data processing, saved settings, database structure, or external communication.
+
+= 1.3.5 =
+* Added an always-visible plain-language introduction explaining what the Diagnostics tab does.
+* Explained the address test, postal-data checks, update history, saved-data behavior, and support-information export at their points of use.
+* Renamed technical administrator labels to action-oriented wording without changing diagnostic behavior or stored data.
+
+= 1.3.4 =
+* Arranged each Basic settings checkbox on its own row with consistent alignment and spacing.
+* Removed the redundant implementation-notes tab; operational guidance remains in the relevant settings screens and documentation.
+* Added the current verified WKSS Shipping Rates role to the WKSS integration guidance without presenting the proposed postal-data integration as available.
+* Added plain-language guidance and the current protection state around the one-time WJAH update-permission button.
+* Kept the checkbox order, saved setting names, address behavior, and other administrator forms unchanged.
+
+= 1.3.3 =
+* Added automatic postal-data diagnosis after downloads and manual imports.
+* Checks row counts, required address fields, prefecture coverage, and fixed sample postcodes before newly imported data is accepted.
+* Retains or restores the previous postal data when the new data does not pass the checks.
+* Added a manual postal-data diagnosis button and a persistent plain-language result panel.
+* Added the latest postal-data diagnosis state to the privacy-reduced diagnostic report.
+* Reworded administrator-facing postal-data guidance to reduce database and file-format jargon.
+
+= 1.3.2 =
+* Added the WKSS standard label-and-control row layout to confirmed normal administrator fields.
+* Standardized those labels to 14px bold text and normal controls to 240px by 36px with left-aligned values.
+* Added 48px desktop rows, subtle separators, aligned primary form actions, and a single-column narrow-screen fallback.
+* Kept toggles, checkboxes, textareas, file fields, tables, notices, destructive confirmations, settings, and business logic unchanged.
+
+= 1.3.1 =
+* Standardized administrator action roles with the WKSS button contract v1.5.0 section 13.
+* Kept the shared guidance next action and non-primary utilities explicitly secondary.
+* Preserved one primary action per active form and retained red styling for destructive actions.
+* No address, postal-data, settings, database, or WooCommerce business logic changed.
+
+= 1.3.0 =
+* Added postcode-based billing and shipping address completion to WooCommerce order create/edit screens.
+* Added scoped support for both HPOS order screens and legacy shop-order edit screens.
+* Added a basic-setting switch for administrator order address completion.
+* Limited completion to Japanese addresses and invalidated delayed results when the postcode or country changes.
+* Preserved manually entered street/building details in empty-only mode while allowing a previously WJAH-managed town value to follow a new postcode.
+* Kept order saving under WooCommerce's standard save action; WJAH does not automatically save the order.
+
+= 1.2.2 =
+* Added an informational postal-data update reminder when no update is recorded or 90 days have elapsed.
+* The reminder does not automatically download, replace, or delete postal data.
+* Added fixed address-tester examples for a normal Japanese address, prefecture mismatch, municipality mismatch, missing street number, non-Japanese address, and missing database match.
+* Presets only fill the tester fields and do not submit or save the values automatically.
+
+= 1.2.1 =
+* Added an administrator-only JSON diagnostic report export.
+* Includes plugin and platform versions, operational setting states, postal database status, integrity status, and limited postal-data operation history.
+* Excludes customer addresses, customer postcodes, user identities, IP addresses, site URLs, custom validation messages, and known server paths.
+
+= 1.2.0 =
+* Added an administrator-only address-check tester that does not save the entered address or create customer/order data.
+* Added read-only postal database diagnostics for table availability, recorded and actual row counts, sample lookups, update locks, and the latest error.
+* Added a limited local history for postal-data updates, manual imports, skipped imports, failures, and explicit data deletion.
+* Kept diagnostic history free of customer addresses, postcodes, user names, and IP addresses.
+
+= 1.1.41 =
+* Aligned the shared screen-guidance navigation action with the WKSS button hierarchy by using the WordPress secondary button style.
+
+= 1.1.40 =
+* Prevented delayed Checkout Blocks address reconciliation from restoring a Japanese country/address after the shopper selects another country.
+* Added support for anonymous Checkout Blocks country fields identified by their standard autocomplete tokens.
+
+= 1.1.39 =
+
+* Replaces the retired JavaScript-built WKSS third level with a native WordPress top-level WKSS menu and standard submenu registration.
+* Places WKSS immediately after WooCommerce through WordPress menu ordering, with position 58 as the safe fallback when WooCommerce is unavailable.
+* Removes the retired hub DOM relocation, toggle, opensub ownership, and custom height/scroll assets while preserving existing WJAH page URLs, capabilities, callbacks, and ordering.
+* Keeps only the WKSS parent label in the approved Miami Blue bold style; child menu items retain standard WordPress styling.
+* Does not change address completion, validation, postal-data operations, saved settings, database structure, or guidance-mode behavior.
+
+= 1.1.38 =
+
+* Updates the shared WKSS administration hub assets to the canonical MS-039 asset and implementation version 1.0.11.
+* Keeps the standard WordPress administration menu available when WooCommerce, compatible shared assets, or JavaScript are unavailable.
+* Does not change address completion, validation, postal-data operations, saved settings, database structure, or guidance-mode behavior.
+
+= 1.1.37 =
+
+* Lets the administration page follow the full available WordPress content width instead of stopping at a fixed maximum width.
+* Keeps descriptions and form controls at readable widths while allowing cards, grids, tabs, and the postal-data table to adapt safely from 1440px to narrow smartphone screens.
+* Adds a page-local scroll container for the postal-data table and prevents long labels, paths, URLs, notices, and action controls from widening the whole administration page.
+* Keeps address completion, validation, postal-data operations, saved settings, database structure, and shared hub assets unchanged.
+
+= 1.1.36 =
+
+* Adds the shared three-level administration guidance modes and keeps their meaning synchronized with compatible WKSS administration screens.
+* Preserves warnings, results, confirmations, and primary operations in every guidance mode.
+* Prevents the administration header and guidance content from widening the page on 390px smartphone screens.
+
+= 1.1.35 =
+
+* Adds the shared three-level administration guidance modes: Guided, Standard, and Compact.
+* Uses the shared browser key and values so the selected guidance mode follows other compatible WKSS administration screens.
+* Migrates the former WJAH detailed/simple display preference without changing address, validation, postal-data, or database behavior.
+* Keeps warnings, errors, processing results, confirmations, and primary operations visible in every guidance mode.
 
 = 1.1.34 =
 

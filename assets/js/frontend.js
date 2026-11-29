@@ -61,6 +61,13 @@
     return document.querySelector('[name="' + cssEscape(name) + '"]');
   }
 
+  function byAutocomplete(section, field) {
+    if (!section || !field) return null;
+    return document.querySelector(
+      '[autocomplete~="section-' + cssEscape(section) + '"][autocomplete~="' + cssEscape(field) + '"]'
+    );
+  }
+
   function inputKey(el) {
     if (!el) return '';
     return el.name || el.id || 'zip';
@@ -193,10 +200,17 @@
     if (!countryEl) return '';
     var name = countryEl.name || '';
     var id = countryEl.id || '';
+    var autocomplete = (countryEl.getAttribute && countryEl.getAttribute('autocomplete') || '').toString().toLowerCase();
     if (name.indexOf('[country]') !== -1) return name.replace('[country]', '');
     if (name === 'billing_country' || id === 'billing_country') return 'billing';
     if (name === 'shipping_country' || id === 'shipping_country') return 'shipping';
     if (name === 'calc_shipping_country' || id === 'calc_shipping_country') return 'calc_shipping';
+    // Checkout Blocks country selects can be anonymous. Their autocomplete
+    // tokens are the stable public signal that identifies the address scope.
+    if (autocomplete.split(/\s+/).indexOf('country') !== -1) {
+      if (autocomplete.split(/\s+/).indexOf('section-shipping') !== -1) return 'shipping';
+      if (autocomplete.split(/\s+/).indexOf('section-billing') !== -1) return 'billing';
+    }
     return '';
   }
 
@@ -245,7 +259,7 @@
   function fieldsFor(prefix) {
     if (prefix === 'billing') {
       return {
-        country: byName('billing_country'),
+        country: byName('billing_country') || byAutocomplete('billing', 'country'),
         postcode: byName('billing_postcode'),
         state: byName('billing_state'),
         city: byName('billing_city'),
@@ -255,7 +269,7 @@
     }
     if (prefix === 'shipping') {
       return {
-        country: byName('shipping_country'),
+        country: byName('shipping_country') || byAutocomplete('shipping', 'country'),
         postcode: byName('shipping_postcode'),
         state: byName('shipping_state'),
         city: byName('shipping_city'),
@@ -358,10 +372,13 @@
   // only the deterministic postcode/state/city components for a short bounded
   // period and restore the already-built complete address when that race occurs.
   function scheduleBlocksReconcile(prefix, postcodeEl, expectedAddress) {
-    [100, 400, 1000, 2000, 3500].forEach(function (delay) {
+    var scope = stateScope(prefix, postcodeEl);
+    var scheduledSequence = lookupSeqByScope[scope] || 0;
+    [100, 400, 1000, 2000, 3500, 6000, 10000, 15000].forEach(function (delay) {
       window.setTimeout(function () {
-        var zip = normalizeZip(postcodeEl && postcodeEl.value);
-        if (!postcodeEl || zip !== normalizeZip(expectedAddress.postcode || '')) return;
+        // A postcode or country edit invalidates every reconciliation scheduled
+        // for the older address snapshot.
+        if ((lookupSeqByScope[scope] || 0) !== scheduledSequence) return;
 
         var currentData = getCustomerData() || {};
         var current = (prefix.indexOf('shipping') !== -1 || prefix === 'calc_shipping')
@@ -370,7 +387,7 @@
         if (current && !isJapaneseCountry(current.country)) return;
         if (!blocksAddressMatches(current, expectedAddress)) {
           setBlocksAddressLocal(prefix, expectedAddress);
-          log('reconciled delayed Blocks address snapshot', prefix, zip);
+          log('reconciled delayed Blocks address snapshot', prefix, normalizeZip(expectedAddress.postcode || ''));
         }
       }, delay);
     });
@@ -737,6 +754,16 @@
     }
     if (isPostcodeInput(el)) {
       var zip = normalizeZip(el.value);
+      var postcodePrefix = detectPrefix(el);
+      var postcodeScope = stateScope(postcodePrefix, el);
+
+      // Invalidate reconciliation for the previous postcode as soon as editing
+      // starts, including while the new value is still shorter than seven digits.
+      // Without this, a delayed Blocks response can restore the old address while
+      // the shopper is entering the replacement postcode.
+      if (zip !== normalizeZip(lastZipByScope[postcodeScope] || '')) {
+        lookupSeqByScope[postcodeScope] = (lookupSeqByScope[postcodeScope] || 0) + 1;
+      }
       if (zip.length === 7) lookup(el);
       else clearWarning(el);
       return;

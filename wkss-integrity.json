@@ -1,22 +1,23 @@
 {
   "plugin": "wkss-japan-address-helper",
-  "version": "1.1.34",
+  "version": "1.4.2",
   "algorithm": "sha256",
   "files": {
-    "assets/css/admin.css": "9b30145b6d58cd03041fabe09420b7c910c53670ef07fecc5ba362609b3ebe97",
+    "assets/css/admin-order.css": "8b39cd014299ae9aa41b1ce343ef68aff63a5326aaea7da760bea0a2688cd54f",
+    "assets/css/admin.css": "dde363608c7c30faf5a5f4207c51ef07097b5ec8d2fabf59387cef9f3ca21c09",
     "assets/css/frontend.css": "bf01d25a1d4482a510a0092e350ba14983f23c6b2825f35808f3424b8610c3bb",
     "assets/images/wkss-wjah-icon-128x128.png": "4e16eecc920dd7f14c9a8d7163353b08c5151f42e4f43bcce071b3b5aad0806a",
-    "assets/js/admin.js": "687c9060c6b777b000df43c93bda88b9db2c0e9733a7e96ec16629e4644f4d69",
-    "assets/js/frontend.js": "7589043774068a211c4540c99271c79fed4119cccef3c8b631f28cb002ccf0e4",
-    "assets/wkss-admin-hub.css": "2153f62076fc870cff7cbdeedaeb74c728c748bb31276aba788ae6e9ed355f6a",
-    "assets/wkss-admin-hub.js": "f5da14222389dd7e52366eba59ed0cd2dae33b07fecc89caffc78da92c69d45e",
-    "data/README.txt": "5719512dc9d55b9352022e0171debc5549dad8fff76aa26eb9d9540f3f5a3a1f",
+    "assets/js/admin-order.js": "8ae278f77315174d221c2e340a888c195159db1291afcdbca830144707e6cae0",
+    "assets/js/admin.js": "8820ec53c01394349dd294587607d8cf657071948f5b091bf93c97a23cdeed0c",
+    "assets/js/frontend.js": "f4c32790cd57f3ef5d48c619715ed1608a455fb144d3d9b01f15fdfa8f2e33b7",
+    "assets/wkss-admin-hub-native.css": "d0c62e7d32ae6551a504ce1a9987aa3ec4a000b326fac6e4bc6e6fee6bd6e228",
+    "data/README.txt": "8fedce78f42c2ff9be9c4d099372516e36a8ebb13d056c621738b7efeaec6356",
     "includes/class-wkjpah-address-core.php": "a54da7907ac5e14e1600de4c0dd67714430c438b6c1cbb14f2d334a5ce129924",
     "includes/class-wkjpah-woocommerce-adapter.php": "4315ea8d9f25161e1ca330e07c327e5c6fe84c594f85942caf954cc796595a54",
     "languages/index.php": "bd48c24ce4500e60d2524571756787283f0d3fbfa50b116331309c09773f0cd1",
-    "readme.txt": "84ae31193e46f8c47248fa42913558e3fbc158cc5854cee9fd782aeaca56fac1",
+    "readme.txt": "fe6768636cfa9c0139848fe0f5c26a79266cd8e37d5a57af4664336e595c6465",
     "uninstall.php": "c9293eabe323a7c3146b02f9f0b551983b68c4c6675bf97ea4518c628d4c6bf6",
-    "wkss-admin-hub.php": "22addb08b11beea3e58606ac0d83e5b86f57f53e15a09650e08b9d257184bc06",
-    "wkss-japan-address-helper.php": "513fdb6384ca9480710f9d92eb4f0ecb7e31c62dc24584760fe2e539c9b972d8"
+    "wkss-admin-hub.php": "0d3e3ba9552113efdcf1a689c49149dcefc14e95b304f86dce02294958884f8a",
+    "wkss-japan-address-helper.php": "6d709db07ff43d81c8a3138fca23b63464e7d5060870fafa4465f9ba32e1e095"
   }
 }

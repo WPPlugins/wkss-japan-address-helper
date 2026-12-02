@@ -4,7 +4,7 @@ Tags: woocommerce, japan, address, postcode, zipcode
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.2
+Stable tag: 1.4.3
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -43,9 +43,10 @@ WKSS Japan Address Helperは、日本のWooCommerceストア向けに、郵便�
 
 管理者が設定画面で郵便番号データベースの更新を手動実行したとき、WordPressサーバーは既定で CustomBox 上のWKSS配信先にHTTPSで接続します。配信マニフェストと圧縮された郵便番号データを取得し、整合性を検証してからローカルデータベースを更新します。取得・検証に失敗した場合は日本郵便に切り替えます。
 
-* 既定の接続先: https://custombox.wakaiss.com/wkss-shipping-rate-publisher/postal/manifest.json
+* データの出典: [日本郵便の公開郵便番号CSV（UTF-8形式）](https://www.post.japanpost.jp/service/search/zipcode/download/utf-readme.html)をもとに、WKSSが加工・配信しています。
+* サービス説明: [CustomBoxのWKSS郵便番号データ配信（WJAH欄）](https://custombox.wakaiss.com/?page_id=213#toc12)。データの直接取得先は、ご要望に応じてご案内します。
 * 通信内容: データ取得リクエストと、プラグイン名・バージョンを含むUser-Agent。配信先には通信元IPアドレスが伝わります。お客様が入力した郵便番号、住所、注文情報はこのリクエストに含まれません。
-* プライバシーポリシー（WJAH欄）: https://custombox.wakaiss.com/?page_id=213#toc12
+* プライバシーポリシー（WJAH欄）: [CustomBoxのプライバシーポリシー](https://custombox.wakaiss.com/?page_id=213#toc12)
 
 = 日本郵便（代替の取得先） =
 
@@ -126,6 +127,10 @@ WJAHの設定とローカル郵便番号データベースを完全に削除す�
 「バックアップ・保守」タブでは、WJAH設定をJSON形式で書き出し・復元したり、初期値へ戻したりできます。容量の大きいローカル郵便番号データベースは設定バックアップに含まれず、日本郵便から再取得できます。
 
 == Changelog ==
+
+= 1.4.3 =
+
+* WKSSが加工・配信する郵便番号データの出典と、配信サービスの説明・取得先の案内を追記しました。
 
 = 1.4.2 =
 

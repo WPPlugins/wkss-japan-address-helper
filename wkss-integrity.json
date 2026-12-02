@@ -1,6 +1,6 @@
 {
   "plugin": "wkss-japan-address-helper",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "algorithm": "sha256",
   "files": {
     "assets/css/admin-order.css": "8b39cd014299ae9aa41b1ce343ef68aff63a5326aaea7da760bea0a2688cd54f",
@@ -15,9 +15,9 @@
     "includes/class-wkjpah-address-core.php": "a54da7907ac5e14e1600de4c0dd67714430c438b6c1cbb14f2d334a5ce129924",
     "includes/class-wkjpah-woocommerce-adapter.php": "4315ea8d9f25161e1ca330e07c327e5c6fe84c594f85942caf954cc796595a54",
     "languages/index.php": "bd48c24ce4500e60d2524571756787283f0d3fbfa50b116331309c09773f0cd1",
-    "readme.txt": "fe6768636cfa9c0139848fe0f5c26a79266cd8e37d5a57af4664336e595c6465",
+    "readme.txt": "15aa117225bd119c813c601f7b4fdfcbd89ac91cca3ebd1f27aabfba3b6adc2c",
     "uninstall.php": "c9293eabe323a7c3146b02f9f0b551983b68c4c6675bf97ea4518c628d4c6bf6",
     "wkss-admin-hub.php": "0d3e3ba9552113efdcf1a689c49149dcefc14e95b304f86dce02294958884f8a",
-    "wkss-japan-address-helper.php": "6d709db07ff43d81c8a3138fca23b63464e7d5060870fafa4465f9ba32e1e095"
+    "wkss-japan-address-helper.php": "6482cefe6d318234e2659b9fe6ef991f08a3438b7f4f670a1636f4b630abe89b"
   }
 }

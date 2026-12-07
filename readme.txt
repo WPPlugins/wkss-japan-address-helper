@@ -4,7 +4,7 @@ Tags: woocommerce, japan, address, postcode, zipcode
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.3
+Stable tag: 1.4.5
 License: GPL v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -127,6 +127,12 @@ WJAHの設定とローカル郵便番号データベースを完全に削除す�
 「バックアップ・保守」タブでは、WJAH設定をJSON形式で書き出し・復元したり、初期値へ戻したりできます。容量の大きいローカル郵便番号データベースは設定バックアップに含まれず、日本郵便から再取得できます。
 
 == Changelog ==
+
+= 1.4.5 =
+* 別タブで変更されたWKSSの画面案内を、再読み込みせずに反映します。
+
+= 1.4.4 =
+* ZIP上書き更新後に一時的な更新許可が残る問題を修正しました。
 
 = 1.4.3 =
 

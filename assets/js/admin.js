@@ -98,7 +98,17 @@
 			updateClock();
 			window.setInterval(updateClock, 1000);
 		}
-		applyGuidanceMode(readGuidanceMode(), false);
+		function syncGuidanceMode(){
+			applyGuidanceMode(readGuidanceMode(), false);
+		}
+		window.addEventListener('storage', function(event){
+			if(event.key === guidanceKey || event.key === null){
+				syncGuidanceMode();
+			}
+		});
+		window.addEventListener('pageshow', syncGuidanceMode);
+		window.addEventListener('focus', syncGuidanceMode);
+		syncGuidanceMode();
 		document.querySelectorAll('.wkjpah-context-help').forEach(function(help, index){
 			var toggle = help.querySelector('.wkjpah-context-help-toggle');
 			if(!toggle){ return; }

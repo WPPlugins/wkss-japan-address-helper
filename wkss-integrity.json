@@ -1,6 +1,6 @@
 {
   "plugin": "wkss-japan-address-helper",
-  "version": "1.4.3",
+  "version": "1.4.5",
   "algorithm": "sha256",
   "files": {
     "assets/css/admin-order.css": "8b39cd014299ae9aa41b1ce343ef68aff63a5326aaea7da760bea0a2688cd54f",
@@ -8,16 +8,16 @@
     "assets/css/frontend.css": "bf01d25a1d4482a510a0092e350ba14983f23c6b2825f35808f3424b8610c3bb",
     "assets/images/wkss-wjah-icon-128x128.png": "4e16eecc920dd7f14c9a8d7163353b08c5151f42e4f43bcce071b3b5aad0806a",
     "assets/js/admin-order.js": "8ae278f77315174d221c2e340a888c195159db1291afcdbca830144707e6cae0",
-    "assets/js/admin.js": "8820ec53c01394349dd294587607d8cf657071948f5b091bf93c97a23cdeed0c",
+    "assets/js/admin.js": "8af8ad30937054acc469784796c68df35edc8832414a887002e85ced91d3eb56",
     "assets/js/frontend.js": "f4c32790cd57f3ef5d48c619715ed1608a455fb144d3d9b01f15fdfa8f2e33b7",
     "assets/wkss-admin-hub-native.css": "d0c62e7d32ae6551a504ce1a9987aa3ec4a000b326fac6e4bc6e6fee6bd6e228",
     "data/README.txt": "8fedce78f42c2ff9be9c4d099372516e36a8ebb13d056c621738b7efeaec6356",
     "includes/class-wkjpah-address-core.php": "a54da7907ac5e14e1600de4c0dd67714430c438b6c1cbb14f2d334a5ce129924",
     "includes/class-wkjpah-woocommerce-adapter.php": "4315ea8d9f25161e1ca330e07c327e5c6fe84c594f85942caf954cc796595a54",
     "languages/index.php": "bd48c24ce4500e60d2524571756787283f0d3fbfa50b116331309c09773f0cd1",
-    "readme.txt": "15aa117225bd119c813c601f7b4fdfcbd89ac91cca3ebd1f27aabfba3b6adc2c",
+    "readme.txt": "3827967aa98dc60e7cd314826cafc484a911342570c3a6ecbf7af85844f3f605",
     "uninstall.php": "c9293eabe323a7c3146b02f9f0b551983b68c4c6675bf97ea4518c628d4c6bf6",
     "wkss-admin-hub.php": "0d3e3ba9552113efdcf1a689c49149dcefc14e95b304f86dce02294958884f8a",
-    "wkss-japan-address-helper.php": "6482cefe6d318234e2659b9fe6ef991f08a3438b7f4f670a1636f4b630abe89b"
+    "wkss-japan-address-helper.php": "26d827e7275d952f8d2b0ff264f0d81ac91715f53abc1b4af4aee3140671d85d"
   }
 }

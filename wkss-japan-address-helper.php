@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WKSS Japan Address Helper
  * Description: Manages a local Japanese postal-code database and provides address assistance when a supported address platform is active.
- * Version: 1.4.3
+ * Version: 1.4.5
  * Author: WKSS
  * Author URI: https://custombox.wakaiss.com/
  * Text Domain: wkss-japan-address-helper
@@ -23,7 +23,7 @@ require_once __DIR__ . '/includes/class-wkjpah-woocommerce-adapter.php';
 require_once __DIR__ . '/wkss-admin-hub.php';
 
 final class WKSS_Japan_Address_Helper {
-	const VERSION = '1.4.3';
+	const VERSION = '1.4.5';
 	const OPTION_SETTINGS = 'wkjpah_settings';
 	const OPTION_DATA_INFO = 'wkjpah_data_info';
 	const OPTION_OPERATION_LOG = 'wkjpah_operation_log';
@@ -79,6 +79,7 @@ final class WKSS_Japan_Address_Helper {
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( $this, 'plugin_action_links' ) );
 		add_filter( 'upgrader_pre_install', array( $this, 'protect_plugin_update' ), 10, 2 );
+		add_filter( 'upgrader_post_install', array( $this, 'consume_zip_update_consent' ), PHP_INT_MAX, 3 );
 
 		add_action( 'wp_ajax_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
 		add_action( 'wp_ajax_nopriv_' . self::AJAX_ACTION_LOOKUP, array( $this, 'ajax_lookup' ) );
@@ -507,7 +508,7 @@ final class WKSS_Japan_Address_Helper {
 		}
 
 		if ( 'allow_update' === $action ) {
-			set_site_transient( 'wkjpah_update_consent', 1, 15 * MINUTE_IN_SECONDS );
+			set_site_transient( 'wkjpah_update_consent', self::VERSION, 15 * MINUTE_IN_SECONDS );
 			$this->redirect_with_notice( 'update_allowed', 'backup' );
 		}
 
@@ -770,11 +771,32 @@ final class WKSS_Japan_Address_Helper {
 		if ( ! empty( $hook_extra['plugin'] ) ) $plugins[] = $hook_extra['plugin'];
 		if ( ! empty( $hook_extra['plugins'] ) && is_array( $hook_extra['plugins'] ) ) $plugins = array_merge( $plugins, $hook_extra['plugins'] );
 		if ( ! in_array( plugin_basename( __FILE__ ), $plugins, true ) ) return $response;
-		if ( get_site_transient( 'wkjpah_update_consent' ) ) {
+		if ( $this->has_update_consent() ) {
 			delete_site_transient( 'wkjpah_update_consent' );
 			return $response;
 		}
 		return new WP_Error( 'wkjpah_update_consent_required', 'WKSS Japan Address Helper の更新には、管理画面の「バックアップ・保守」タブで事前同意が必要です。' );
+	}
+
+	// Grants issued by an older version must not survive replacement of its files.
+	private function has_update_consent() {
+		$consent = get_site_transient( 'wkjpah_update_consent' );
+		if ( false === $consent || self::VERSION === $consent ) {
+			return self::VERSION === $consent;
+		}
+		delete_site_transient( 'wkjpah_update_consent' );
+		return false;
+	}
+
+	public function consume_zip_update_consent( $response, $hook_extra, $result ) {
+		if ( true === $response &&
+			'plugin' === ( $hook_extra['type'] ?? '' ) &&
+			'install' === ( $hook_extra['action'] ?? '' ) &&
+			! empty( $result['clear_destination'] ) &&
+			dirname( plugin_basename( __FILE__ ) ) === ( $result['destination_name'] ?? '' ) ) {
+			delete_site_transient( 'wkjpah_update_consent' );
+		}
+		return $response;
 	}
 
 	private function export_settings() {
@@ -2257,7 +2279,7 @@ final class WKSS_Japan_Address_Helper {
 			<?php if ( 'backup' === $active_tab ) : ?>
 				<?php
 				$integrity = $this->verify_integrity();
-				$update_allowed = (bool) get_site_transient( 'wkjpah_update_consent' );
+				$update_allowed = $this->has_update_consent();
 				?>
 				<div class="wkjpah-card wkjpah-wide">
 					<h2>バックアップ・保守</h2>
